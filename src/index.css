@@ -1,0 +1,141 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --bg: #f6f4ef;
+  --bg-subtle: #eeeae1;
+  --surface: #ffffff;
+  --surface-elevated: #fcfbf8;
+  --border: #e3dfd6;
+  --border-strong: #c9c3b6;
+  --text: #1f2421;
+  --text-muted: #545f59;
+  --accent: #356756;
+  --accent-hover: #295244;
+  --accent-contrast: #ffffff;
+  --accent-soft: #e7f0ec;
+  --warm: #8c4f17;
+  --warm-soft: #f7ece1;
+  --danger: #9e3f38;
+  --danger-soft: #f9eae8;
+  --ring: #356756;
+  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-reading: "Atkinson Hyperlegible", "Verdana", "Trebuchet MS", system-ui, sans-serif;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #151817;
+  --bg-subtle: #1b201e;
+  --surface: #1d2220;
+  --surface-elevated: #232a27;
+  --border: #2f3834;
+  --border-strong: #45514b;
+  --text: #eceeeb;
+  --text-muted: #a6b2ab;
+  --accent: #74b09b;
+  --accent-hover: #8ac2ae;
+  --accent-contrast: #10201a;
+  --accent-soft: #21322c;
+  --warm: #dda061;
+  --warm-soft: #33271c;
+  --danger: #e2867e;
+  --danger-soft: #38211f;
+  --ring: #8ac2ae;
+}
+
+[data-high-contrast="true"] {
+  --border: #8d887d;
+  --text-muted: #2d3531;
+}
+
+[data-theme="dark"][data-high-contrast="true"] {
+  --border: #6f7c75;
+  --text-muted: #d0d8d4;
+}
+
+html,
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+[data-reading-font="true"] body {
+  font-family: var(--font-reading);
+  letter-spacing: 0.02em;
+  line-height: 1.7;
+}
+
+* {
+  border-color: var(--border);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pebble-surface {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.pebble-surface-subtle {
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  padding: 0.75rem 1rem;
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-radius: 0.5rem;
+}
+
+.skip-link:focus {
+  left: 0.75rem;
+  top: 0.75rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* Safe bottom padding on mobile so sticky bottom bar never covers content */
+.pb-safe-nav {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .pb-safe-nav {
+    padding-bottom: 2.5rem;
+  }
+}
