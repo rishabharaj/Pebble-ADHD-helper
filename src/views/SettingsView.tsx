@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Calendar,
+  Cloud,
   Download,
+  LogIn,
+  LogOut,
   Monitor,
   Moon,
   RefreshCw,
@@ -11,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { usePebble } from '../context/PebbleContext';
+import { useCloudSync } from '../context/CloudSyncContext';
 import { checkProxyHealth } from '../lib/aiClient';
 import { NON_MEDICAL_DISCLAIMER } from '../lib/safety';
 import { isAllowedAIBaseUrl } from '../lib/utils';
@@ -35,6 +40,23 @@ export const SettingsView: React.FC = () => {
     deleteAllUserData,
     notify,
   } = usePebble();
+
+  const {
+    configured: cloudConfigured,
+    user: cloudUser,
+    authLoading,
+    syncStatus,
+    lastSyncedAt,
+    calendarConnected,
+    calendarBusy,
+    calendarNeedsReconnect,
+    calendarError,
+    signInWithGoogle,
+    signOut,
+    syncNow,
+    connectGoogleCalendar,
+    disconnectGoogleCalendar,
+  } = useCloudSync();
 
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -507,6 +529,160 @@ export const SettingsView: React.FC = () => {
             </label>
           </div>
         ) : null}
+      </Card>
+
+      {/* Optional Cloud Sync & Google Calendar */}
+      <Card className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="space-y-1">
+            <h2 className="type-heading flex items-center gap-2">
+              <Cloud size={18} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+              Cloud Sync &amp; Google Calendar (Optional)
+            </h2>
+            <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+              Pebble always works 100% offline. Sign in with Google ID to sync across devices, and optionally connect Google Calendar to mirror scheduled tasks into a dedicated &ldquo;Pebble&rdquo; calendar.
+            </p>
+          </div>
+          {cloudUser ? (
+            <Badge tone="accent">
+              {syncStatus === 'syncing'
+                ? 'Syncing…'
+                : syncStatus === 'error'
+                  ? 'Offline safe'
+                  : 'Signed in'}
+            </Badge>
+          ) : (
+            <Badge tone="neutral">Local guest mode</Badge>
+          )}
+        </div>
+
+        {!cloudConfigured ? (
+          <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+            Cloud sync is not configured in this environment. Add{' '}
+            <code>VITE_SUPABASE_URL</code> and <code>VITE_SUPABASE_PUBLISHABLE_KEY</code> to{' '}
+            <code>.env.local</code> to enable Google sign-in and calendar sync.
+          </p>
+        ) : authLoading ? (
+          <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+            Checking session…
+          </p>
+        ) : !cloudUser ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" size="sm" onClick={() => void signInWithGoogle()}>
+                <LogIn size={14} />
+                Sign in with Google
+              </Button>
+            </div>
+            <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+              Uses Google ID sign-in only (email &amp; name). Google Calendar permission is never asked until you explicitly toggle it on below.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div
+              className="rounded-[12px] p-3.5 flex flex-wrap items-center justify-between gap-3"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                border: '1px solid var(--border-subtle)',
+              }}
+            >
+              <div className="min-w-0 space-y-0.5">
+                <p className="type-body font-semibold truncate">
+                  {cloudUser.name || cloudUser.email}
+                </p>
+                <p className="type-meta truncate" style={{ color: 'var(--text-muted)' }}>
+                  {cloudUser.email}
+                  {lastSyncedAt
+                    ? ` · Synced ${new Date(lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+                    : ''}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void syncNow()}
+                  disabled={syncStatus === 'syncing'}
+                >
+                  <RefreshCw size={14} />
+                  Sync now
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => void signOut()}>
+                  <LogOut size={14} />
+                  Sign out
+                </Button>
+              </div>
+            </div>
+
+            {/* Step 2: Optional Google Calendar Sync */}
+            <div
+              className="rounded-[12px] p-4 space-y-3"
+              style={{
+                backgroundColor: calendarConnected ? 'var(--accent-soft)' : 'var(--surface)',
+                border: `1px solid ${calendarConnected ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
+              }}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1 min-w-0">
+                  <p className="type-body font-semibold flex items-center gap-1.5">
+                    <Calendar size={15} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                    Google Calendar task sync
+                  </p>
+                  <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                    {calendarConnected
+                      ? 'Connected to your dedicated "Pebble" secondary calendar. Editing, completing, or deleting a scheduled task updates the exact calendar event automatically.'
+                      : 'Creates a separate "Pebble" calendar for scheduled tasks (never clutters your main calendar) and reads primary appointments into your Option C Day Timeline.'}
+                  </p>
+                </div>
+                {calendarConnected ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {calendarNeedsReconnect ? (
+                      <Button
+                        variant="warm"
+                        size="sm"
+                        onClick={() => void connectGoogleCalendar()}
+                        disabled={calendarBusy}
+                      >
+                        Reconnect Calendar
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void disconnectGoogleCalendar()}
+                      disabled={calendarBusy}
+                    >
+                      Disconnect
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void connectGoogleCalendar()}
+                    disabled={calendarBusy}
+                  >
+                    <Calendar size={14} />
+                    {calendarBusy ? 'Connecting…' : 'Connect Google Calendar'}
+                  </Button>
+                )}
+              </div>
+
+              {calendarNeedsReconnect ? (
+                <p className="type-meta" style={{ color: 'var(--warm)' }}>
+                  Google Calendar token expired. Click Reconnect Calendar to refresh permission cleanly.
+                </p>
+              ) : null}
+
+              {calendarError ? (
+                <p className="type-meta" style={{ color: 'var(--danger)' }}>
+                  {calendarError}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Data Ownership */}

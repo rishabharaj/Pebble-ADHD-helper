@@ -140,6 +140,15 @@ interface PebbleContextValue {
   // Settings & Data
   updateSettings: (patch: Partial<UserSettings>) => Promise<void>;
   setEnergyLevel: (energy: EnergyLevel) => Promise<void>;
+  mergeCloudSnapshot: (cloud: {
+    tasks?: Task[];
+    routines?: Routine[];
+    routineLogs?: RoutineLog[];
+    focusSessions?: FocusSession[];
+    thoughts?: Thought[];
+    breadcrumbs?: Breadcrumb[];
+    activityDays?: ActivityDay[];
+  }) => Promise<void>;
   loadSampleScenarios: () => Promise<void>;
   exportJsonString: () => Promise<string>;
   importJsonString: (raw: string) => Promise<void>;
@@ -1177,6 +1186,164 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [clearAllToasts, notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts],
   );
 
+  const mergeCloudSnapshot = useCallback(
+    async (cloud: {
+      tasks?: Task[];
+      routines?: Routine[];
+      routineLogs?: RoutineLog[];
+      focusSessions?: FocusSession[];
+      thoughts?: Thought[];
+      breadcrumbs?: Breadcrumb[];
+      activityDays?: ActivityDay[];
+    }) => {
+      if (cloud.tasks && cloud.tasks.length > 0) {
+        const merged = new Map<string, Task>();
+        for (const t of tasksRef.current) merged.set(t.id, t);
+        const toPersist: Task[] = [];
+        for (const ct of cloud.tasks) {
+          const local = merged.get(ct.id);
+          if (!local || ct.updatedAt > local.updatedAt) {
+            merged.set(ct.id, ct);
+            toPersist.push(ct);
+          } else if (!local.googleEventId && ct.googleEventId) {
+            const patched = {
+              ...local,
+              googleEventId: ct.googleEventId,
+              googleCalendarId: ct.googleCalendarId,
+            };
+            merged.set(ct.id, patched);
+            toPersist.push(patched);
+          }
+        }
+        if (toPersist.length > 0) {
+          syncTasks(Array.from(merged.values()));
+          await Promise.all(toPersist.map((t) => putRecord('tasks', t)));
+        }
+      }
+
+      if (cloud.routines && cloud.routines.length > 0) {
+        const merged = new Map<string, Routine>();
+        for (const r of routinesRef.current) merged.set(r.id, r);
+        const toPersist: Routine[] = [];
+        for (const cr of cloud.routines) {
+          if (!merged.has(cr.id)) {
+            merged.set(cr.id, cr);
+            toPersist.push(cr);
+          }
+        }
+        if (toPersist.length > 0) {
+          syncRoutines(Array.from(merged.values()));
+          await Promise.all(toPersist.map((r) => putRecord('routines', r)));
+        }
+      }
+
+      if (cloud.routineLogs && cloud.routineLogs.length > 0) {
+        const merged = new Map<string, RoutineLog>();
+        for (const l of routineLogsRef.current) merged.set(l.id, l);
+        const toPersist: RoutineLog[] = [];
+        for (const cl of cloud.routineLogs) {
+          const local = merged.get(cl.id);
+          if (!local || cl.updatedAt > local.updatedAt) {
+            merged.set(cl.id, cl);
+            toPersist.push(cl);
+          }
+        }
+        if (toPersist.length > 0) {
+          syncRoutineLogs(Array.from(merged.values()));
+          await Promise.all(toPersist.map((l) => putRecord('routine_logs', l)));
+        }
+      }
+
+      if (cloud.focusSessions && cloud.focusSessions.length > 0) {
+        const existingIds = new Set(focusSessions.map((s) => s.id));
+        const incoming = cloud.focusSessions.filter((s) => !existingIds.has(s.id));
+        if (incoming.length > 0) {
+          setFocusSessions((prev) => [...prev, ...incoming]);
+          await Promise.all(incoming.map((s) => putRecord('focus_sessions', s)));
+        }
+      }
+
+      if (cloud.thoughts && cloud.thoughts.length > 0) {
+        const merged = new Map<string, Thought>();
+        for (const th of thoughtsRef.current) merged.set(th.id, th);
+        const toPersist: Thought[] = [];
+        for (const cth of cloud.thoughts) {
+          if (!merged.has(cth.id)) {
+            merged.set(cth.id, cth);
+            toPersist.push(cth);
+          }
+        }
+        if (toPersist.length > 0) {
+          syncThoughts(Array.from(merged.values()));
+          await Promise.all(toPersist.map((th) => putRecord('thoughts', th)));
+        }
+      }
+
+      if (cloud.breadcrumbs && cloud.breadcrumbs.length > 0) {
+        const merged = new Map<string, Breadcrumb>();
+        for (const b of breadcrumbsRef.current) merged.set(b.id, b);
+        const toPersist: Breadcrumb[] = [];
+        for (const cb of cloud.breadcrumbs) {
+          if (!merged.has(cb.id)) {
+            merged.set(cb.id, cb);
+            toPersist.push(cb);
+          }
+        }
+        if (toPersist.length > 0) {
+          syncBreadcrumbs(Array.from(merged.values()));
+          await Promise.all(toPersist.map((b) => putRecord('breadcrumbs', b)));
+        }
+      }
+
+      if (cloud.activityDays && cloud.activityDays.length > 0) {
+        const merged = new Map<string, ActivityDay>();
+        for (const d of activityDaysRef.current) merged.set(d.date, d);
+        const toPersist: ActivityDay[] = [];
+        for (const cd of cloud.activityDays) {
+          const local = merged.get(cd.date);
+          if (!local) {
+            merged.set(cd.date, cd);
+            toPersist.push(cd);
+          } else {
+            const combined: ActivityDay = {
+              date: cd.date,
+              tasksStarted: Math.max(local.tasksStarted, cd.tasksStarted),
+              stepsCompleted: Math.max(local.stepsCompleted, cd.stepsCompleted),
+              sessionsResumed: Math.max(local.sessionsResumed, cd.sessionsResumed),
+              thoughtsCaptured: Math.max(local.thoughtsCaptured, cd.thoughtsCaptured),
+              routinesTouched: Math.max(local.routinesTouched, cd.routinesTouched),
+            };
+            if (
+              combined.tasksStarted !== local.tasksStarted ||
+              combined.stepsCompleted !== local.stepsCompleted ||
+              combined.sessionsResumed !== local.sessionsResumed ||
+              combined.thoughtsCaptured !== local.thoughtsCaptured ||
+              combined.routinesTouched !== local.routinesTouched
+            ) {
+              merged.set(cd.date, combined);
+              toPersist.push(combined);
+            }
+          }
+        }
+        if (toPersist.length > 0) {
+          syncActivityDays(
+            Array.from(merged.values()).sort((a, b) => a.date.localeCompare(b.date)),
+          );
+          await Promise.all(toPersist.map((d) => putRecord('activity_days', d)));
+        }
+      }
+    },
+    [
+      focusSessions,
+      syncActivityDays,
+      syncBreadcrumbs,
+      syncRoutineLogs,
+      syncRoutines,
+      syncTasks,
+      syncThoughts,
+    ],
+  );
+
   const deleteAllUserData = useCallback(async () => {
     await wipeAllData();
     try {
@@ -1261,6 +1428,7 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       restartRoutineToday,
       updateSettings,
       setEnergyLevel,
+      mergeCloudSnapshot,
       loadSampleScenarios,
       exportJsonString,
       importJsonString,
@@ -1321,6 +1489,7 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       restartRoutineToday,
       updateSettings,
       setEnergyLevel,
+      mergeCloudSnapshot,
       loadSampleScenarios,
       exportJsonString,
       importJsonString,

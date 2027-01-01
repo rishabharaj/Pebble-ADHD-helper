@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
 import { usePebble } from '../context/PebbleContext';
+import { useCloudSync } from '../context/CloudSyncContext';
 import { toLocalDateKey } from '../lib/dates';
 import {
   buildDayTimeline,
@@ -22,6 +23,7 @@ export const ConsistencyCalendar: React.FC = () => {
     thoughts,
     setView,
   } = usePebble();
+  const { calendarConnected, googleEvents, refreshGoogleEvents } = useCloudSync();
 
   const todayKey = toLocalDateKey();
   const now = useMemo(() => new Date(), []);
@@ -29,6 +31,13 @@ export const ConsistencyCalendar: React.FC = () => {
   const [cursorMonth, setCursorMonth] = useState(now.getMonth());
   const [selectedDateKey, setSelectedDateKey] = useState(todayKey);
   const [filter, setFilter] = useState<TimelineFilter>('all');
+
+  useEffect(() => {
+    if (!calendarConnected) return;
+    const start = new Date(cursorYear, cursorMonth, 1).toISOString();
+    const end = new Date(cursorYear, cursorMonth + 1, 1).toISOString();
+    void refreshGoogleEvents(start, end);
+  }, [calendarConnected, cursorMonth, cursorYear, refreshGoogleEvents]);
 
   const monthCells = useMemo(
     () => buildMonthGrid(cursorYear, cursorMonth),
@@ -47,8 +56,9 @@ export const ConsistencyCalendar: React.FC = () => {
         focusSessions,
         tasks,
         thoughts,
+        googleEvents,
       }),
-    [activityDays, focusSessions, routineLogs, tasks, thoughts],
+    [activityDays, focusSessions, googleEvents, routineLogs, tasks, thoughts],
   );
 
   const monthStats = useMemo(() => {
@@ -68,8 +78,9 @@ export const ConsistencyCalendar: React.FC = () => {
         focusSessions,
         tasks,
         thoughts,
+        googleEvents,
       }),
-    [focusSessions, routineLogs, routines, selectedDateKey, tasks, thoughts],
+    [focusSessions, googleEvents, routineLogs, routines, selectedDateKey, tasks, thoughts],
   );
 
   const timelineItems = useMemo(() => {
@@ -367,9 +378,21 @@ export const ConsistencyCalendar: React.FC = () => {
                 </p>
                 <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
                   {filter === 'google'
-                    ? 'Add a target deadline to any task in Tasks, or connect Google Calendar once cloud sync is enabled.'
+                    ? calendarConnected
+                      ? 'No scheduled Pebble tasks or Google Calendar events on this date.'
+                      : 'Add a target date to any task in Tasks, or connect Google Calendar in Settings.'
                     : 'Rest days never erase your progress or reset anything.'}
                 </p>
+                {filter === 'google' && !calendarConnected ? (
+                  <button
+                    type="button"
+                    onClick={() => setView('settings')}
+                    className="type-meta font-semibold underline underline-offset-2 cursor-pointer"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    Open Google Calendar sync in Settings
+                  </button>
+                ) : null}
               </div>
             ) : (
               <ol

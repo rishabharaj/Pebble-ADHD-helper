@@ -3,6 +3,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AppShell } from './components/AppShell';
 import { QuickCaptureModal } from './components/QuickCaptureModal';
 import { PebbleProvider, usePebble } from './context/PebbleContext';
+import { CloudSyncProvider } from './context/CloudSyncContext';
 import { FocusTimerProvider } from './context/FocusTimerContext';
 import { TodayView } from './views/TodayView';
 import { CaptureView } from './views/CaptureView';
@@ -54,12 +55,14 @@ const ActiveRoute: React.FC = () => {
 export const App: React.FC = () => (
   <ErrorBoundary>
     <PebbleProvider>
-      <FocusTimerProvider>
-        <AppShell>
-          <ActiveRoute />
-        </AppShell>
-        <QuickCaptureModal />
-      </FocusTimerProvider>
+      <CloudSyncProvider>
+        <FocusTimerProvider>
+          <AppShell>
+            <ActiveRoute />
+          </AppShell>
+          <QuickCaptureModal />
+        </FocusTimerProvider>
+      </CloudSyncProvider>
     </PebbleProvider>
   </ErrorBoundary>
 );

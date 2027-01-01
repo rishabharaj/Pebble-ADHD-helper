@@ -1,5 +1,13 @@
 import { toLocalDateKey } from './dates';
-import type { ActivityDay, FocusSession, Routine, RoutineLog, Task, Thought } from '../types';
+import type {
+  ActivityDay,
+  ExternalCalendarEvent,
+  FocusSession,
+  Routine,
+  RoutineLog,
+  Task,
+  Thought,
+} from '../types';
 
 export type TimelineFilter = 'all' | 'pebble' | 'google';
 
@@ -105,6 +113,7 @@ export function computeDayPresenceMap(params: {
   focusSessions: FocusSession[];
   tasks: Task[];
   thoughts: Thought[];
+  googleEvents?: ExternalCalendarEvent[];
 }): Map<string, DayPresence> {
   const map = new Map<string, DayPresence>();
 
@@ -165,6 +174,16 @@ export function computeDayPresenceMap(params: {
     if (entry.score === 0) entry.score += 1;
   }
 
+  for (const ev of params.googleEvents ?? []) {
+    const evDateKey = ev.allDay
+      ? ev.start.slice(0, 10)
+      : toLocalDateKey(new Date(ev.start));
+    if (evDateKey && evDateKey.length === 10) {
+      const entry = ensure(evDateKey);
+      entry.hasScheduledItem = true;
+    }
+  }
+
   for (const entry of map.values()) {
     entry.level = entry.score >= 6 ? 3 : entry.score >= 3 ? 2 : entry.score > 0 ? 1 : 0;
   }
@@ -180,6 +199,7 @@ export function buildDayTimeline(
     focusSessions: FocusSession[];
     tasks: Task[];
     thoughts: Thought[];
+    googleEvents?: ExternalCalendarEvent[];
   },
 ): DayTimelineItem[] {
   const items: DayTimelineItem[] = [];
@@ -266,10 +286,30 @@ export function buildDayTimeline(
         subtitle:
           task.status === 'done'
             ? `Completed · ~${task.estimatedMinutes}m (Pebble Calendar)`
-            : `~${task.estimatedMinutes}m · Ready for Google Calendar sync`,
+            : task.googleEventId
+              ? `~${task.estimatedMinutes}m · Synced to Pebble Calendar`
+              : `~${task.estimatedMinutes}m · Scheduled in Pebble`,
         taskId: task.id,
       });
     }
+  }
+
+  // 4b. Live primary Google Calendar events when connected
+  for (const ev of params.googleEvents ?? []) {
+    const evDateKey = ev.allDay ? ev.start.slice(0, 10) : toLocalDateKey(new Date(ev.start));
+    if (evDateKey !== dateKey) continue;
+    const timing = ev.allDay
+      ? { label: 'All day', sortMinutes: 7 * 60 }
+      : formatClockTime(ev.start);
+    items.push({
+      id: `gcal_${ev.id}`,
+      source: 'google',
+      tone: 'calendar',
+      timeLabel: timing.label,
+      sortMinutes: timing.sortMinutes,
+      title: ev.title,
+      subtitle: ev.location ? `Google Calendar · ${ev.location}` : 'Google Calendar',
+    });
   }
 
   // 5. Thoughts parked safely on this date (grouped cleanly so timeline stays calm)

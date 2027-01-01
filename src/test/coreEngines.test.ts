@@ -781,9 +781,20 @@ describe('Option C calendar timeline helpers', () => {
       focusSessions,
       tasks,
       thoughts,
+      googleEvents: [
+        {
+          id: 'ev_1',
+          title: 'Team standup',
+          start: new Date(2026, 4, 15, 10, 0).toISOString(),
+          end: new Date(2026, 4, 15, 10, 30).toISOString(),
+          allDay: false,
+          location: 'Zoom',
+        },
+      ],
     });
 
     expect(timeline.some((i) => i.source === 'google' && i.title === 'Dentist appointment' && i.taskId === 't_cal')).toBe(true);
+    expect(timeline.some((i) => i.source === 'google' && i.title === 'Team standup' && i.subtitle?.includes('Zoom'))).toBe(true);
     expect(timeline.some((i) => i.source === 'pebble' && i.title.includes('Morning Anchor (Essentials)'))).toBe(true);
     expect(timeline.some((i) => i.source === 'pebble' && i.title.includes('25m Focus'))).toBe(true);
     expect(timeline.some((i) => i.source === 'pebble' && i.title.includes('Finished — Email advisor'))).toBe(true);

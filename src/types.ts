@@ -56,6 +56,8 @@ export const TaskSchema = z.object({
   estimatedMinutes: z.number().int().min(1).max(480),
   doWhen: z.string().optional(),
   dueDate: z.string().optional(),
+  googleCalendarId: z.string().optional(),
+  googleEventId: z.string().optional(),
   steps: z.array(TaskStepSchema),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -63,6 +65,16 @@ export const TaskSchema = z.object({
   completedAt: z.string().optional(),
 });
 export type Task = z.infer<typeof TaskSchema>;
+
+export interface ExternalCalendarEvent {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  allDay: boolean;
+  location?: string;
+  htmlLink?: string;
+}
 
 export const ThoughtSchema = z.object({
   id: z.string().min(1),
