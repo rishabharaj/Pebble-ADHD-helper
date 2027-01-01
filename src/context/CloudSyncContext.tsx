@@ -31,6 +31,7 @@ interface CloudSyncContextValue {
   configured: boolean;
   user: CloudUserInfo | null;
   authLoading: boolean;
+  authError: string | null;
   syncStatus: CloudSyncStatus;
   lastSyncedAt: string | null;
   calendarConnected: boolean;
@@ -91,6 +92,7 @@ export const CloudSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const configured = isSupabaseConfigured();
   const [session, setSession] = useState<Session | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(configured);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<CloudSyncStatus>('idle');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
@@ -147,6 +149,29 @@ export const CloudSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     }
   }, [configured, session]);
 
+  // Surface OAuth callback errors (e.g. expired state or cancelled consent) and clean URL params
+  useEffect(() => {
+    if (!configured || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const errCode = params.get('error_code') || params.get('error');
+    const errDesc = params.get('error_description');
+    if (errCode || errDesc) {
+      const friendly =
+        errCode === 'bad_oauth_state'
+          ? 'Sign-in link expired. Please click Sign in with Google again.'
+          : errDesc
+            ? errDesc.replace(/\+/g, ' ')
+            : 'Google sign-in did not finish. Please try again.';
+      setAuthError(friendly);
+      notify(friendly);
+      params.delete('error');
+      params.delete('error_code');
+      params.delete('error_description');
+      const qs = params.toString();
+      window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+    }
+  }, [configured, notify]);
+
   // Listen to Supabase Auth state changes
   useEffect(() => {
     if (!configured || !supabase) {
@@ -161,14 +186,33 @@ export const CloudSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       if (data.session?.provider_token) {
         providerTokenRef.current = data.session.provider_token;
       }
+      if (data.session && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('code')) {
+          params.delete('code');
+          const qs = params.toString();
+          window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+        }
+      }
       setAuthLoading(false);
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
+      if (nextSession) {
+        setAuthError(null);
+      }
       if (nextSession?.provider_token) {
         providerTokenRef.current = nextSession.provider_token;
+      }
+      if (nextSession && typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        if (params.has('code')) {
+          params.delete('code');
+          const qs = params.toString();
+          window.history.replaceState({}, '', `${window.location.pathname}${qs ? `?${qs}` : ''}`);
+        }
       }
       if (!nextSession) {
         providerTokenRef.current = undefined;
@@ -374,8 +418,10 @@ export const CloudSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [calendarConnected, configured, loaded, session, tasks, updateTask]);
 
   const signInWithGoogle = useCallback(async () => {
+    setAuthError(null);
     const res = await signInWithGoogleId();
     if (res.error) {
+      setAuthError(res.error);
       notify(`Could not start Google sign-in: ${res.error}`);
     }
   }, [notify]);
@@ -453,6 +499,7 @@ export const CloudSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       configured,
       user,
       authLoading,
+      authError,
       syncStatus,
       lastSyncedAt,
       calendarConnected,
@@ -469,6 +516,7 @@ export const CloudSyncProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       refreshGoogleEvents,
     }),
     [
+      authError,
       authLoading,
       calendarBusy,
       calendarConnected,

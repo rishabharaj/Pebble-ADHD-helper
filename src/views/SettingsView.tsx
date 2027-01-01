@@ -45,6 +45,7 @@ export const SettingsView: React.FC = () => {
     configured: cloudConfigured,
     user: cloudUser,
     authLoading,
+    authError,
     syncStatus,
     lastSyncedAt,
     calendarConnected,
@@ -577,6 +578,11 @@ export const SettingsView: React.FC = () => {
             <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
               Uses Google ID sign-in only (email &amp; name). Google Calendar permission is never asked until you explicitly toggle it on below.
             </p>
+            {authError ? (
+              <p className="type-meta font-semibold" style={{ color: 'var(--warm)' }}>
+                {authError}
+              </p>
+            ) : null}
           </div>
         ) : (
           <div className="space-y-4">
