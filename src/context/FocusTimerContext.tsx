@@ -1,5 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { playGentleChime } from '../lib/audio';
+import {
+  playGentleChime,
+  setAmbientSoundVolume,
+  startAmbientSound,
+  stopAmbientSound,
+  type AmbientSoundType,
+} from '../lib/audio';
 import { formatTimer } from '../lib/utils';
 import { usePebble } from './PebbleContext';
 import type { TaskCategory } from '../types';
@@ -15,8 +21,15 @@ export interface FocusTimerContextValue {
   setStepIndex: React.Dispatch<React.SetStateAction<number>>;
   durationMinutes: number;
   mode: 'starter' | 'focus' | 'custom';
+  isBreak: boolean;
+  endingSoon: boolean;
   activeCrumbId: string | undefined;
   setActiveCrumbId: (id: string | undefined) => void;
+
+  ambientSound: AmbientSoundType;
+  ambientVolume: number;
+  setAmbientSound: (sound: AmbientSoundType) => void;
+  setAmbientVolume: (volume: number) => void;
 
   running: boolean;
   remainingSeconds: number;
@@ -41,6 +54,7 @@ export interface FocusTimerContextValue {
   sessionEpoch: number;
   selectDuration: (mins: number, nextMode: 'starter' | 'focus' | 'custom') => void;
   startDuration: (mins: number, nextMode: 'starter' | 'focus' | 'custom') => void;
+  startBreak: (mins?: number) => void;
   toggleRun: () => void;
   pauseTimer: () => void;
   prepareWrapUp: () => void;
@@ -72,7 +86,12 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const [stepIndex, setStepIndex] = useState<number>(0);
   const [durationMinutes, setDurationMinutes] = useState<number>(10);
   const [mode, setMode] = useState<'starter' | 'focus' | 'custom'>('focus');
+  const [isBreak, setIsBreak] = useState<boolean>(false);
+  const [endingSoon, setEndingSoon] = useState<boolean>(false);
   const [activeCrumbId, setActiveCrumbId] = useState<string | undefined>(undefined);
+
+  const [ambientSound, setAmbientSoundState] = useState<AmbientSoundType>('off');
+  const [ambientVolume, setAmbientVolumeState] = useState<number>(0.45);
 
   const [running, setRunning] = useState(false);
   const [remainingSeconds, setRemainingSeconds] = useState(600);
@@ -82,6 +101,7 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [showCheckIn, setShowCheckIn] = useState(false);
   const lastCheckInSecRef = useRef(0);
+  const endingSoonChimedRef = useRef(false);
   const [sessionEpoch, setSessionEpoch] = useState(0);
 
   const [showFinishCard, setShowFinishCard] = useState(false);
@@ -94,16 +114,38 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const selectedTaskIdRef = useRef(selectedTaskId);
   const durationMinutesRef = useRef(durationMinutes);
   const modeRef = useRef(mode);
+  const isBreakRef = useRef(isBreak);
   const remainingRef = useRef(remainingSeconds);
   const elapsedRef = useRef(elapsedSeconds);
+  const ambientVolumeRef = useRef(ambientVolume);
   useEffect(() => {
     activeTasksRef.current = activeTasks;
     selectedTaskIdRef.current = selectedTaskId;
     durationMinutesRef.current = durationMinutes;
     modeRef.current = mode;
+    isBreakRef.current = isBreak;
     remainingRef.current = remainingSeconds;
     elapsedRef.current = elapsedSeconds;
-  }, [activeTasks, selectedTaskId, durationMinutes, mode, remainingSeconds, elapsedSeconds]);
+    ambientVolumeRef.current = ambientVolume;
+  }, [activeTasks, selectedTaskId, durationMinutes, mode, isBreak, remainingSeconds, elapsedSeconds, ambientVolume]);
+
+  const setAmbientSound = useCallback((sound: AmbientSoundType) => {
+    setAmbientSoundState(sound);
+    startAmbientSound(sound, ambientVolumeRef.current);
+  }, []);
+
+  const setAmbientVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0.05, Math.min(1, vol));
+    setAmbientVolumeState(clamped);
+    ambientVolumeRef.current = clamped;
+    setAmbientSoundVolume(clamped);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAmbientSound(0.05);
+    };
+  }, []);
 
   // Reset running/paused timer whenever user wipes all local data.
   const prevResetKeyRef = useRef(timerResetKey);
@@ -116,6 +158,11 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setStepIndex(0);
     setDurationMinutes(10);
     setMode('focus');
+    setIsBreak(false);
+    setEndingSoon(false);
+    endingSoonChimedRef.current = false;
+    setAmbientSoundState('off');
+    stopAmbientSound(0.2);
     setActiveCrumbId(undefined);
     setRemainingSeconds(600);
     setElapsedSeconds(0);
@@ -141,6 +188,9 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setRemainingSeconds(nextSeconds);
     remainingRef.current = nextSeconds;
     setMode(focusLaunch.mode);
+    setIsBreak(false);
+    setEndingSoon(false);
+    endingSoonChimedRef.current = false;
     setActiveCrumbId(focusLaunch.fromBreadcrumbId);
     setElapsedSeconds(0);
     elapsedRef.current = 0;
@@ -201,6 +251,7 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
       // Quiet pacing check-in prompt (if enabled and not ending right now).
       if (
+        !isBreakRef.current &&
         settings.checkInMinutes > 0 &&
         nextRem > 20 &&
         nextElap - lastCheckInSecRef.current >= settings.checkInMinutes * 60
@@ -210,8 +261,24 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
         if (settings.soundEnabled) playGentleChime('checkin');
       }
 
+      // Gentle 1-minute transition heads-up for 5m+ focus blocks (never abrupt).
+      if (
+        !isBreakRef.current &&
+        durationMinutesRef.current >= 5 &&
+        nextRem > 0 &&
+        nextRem <= 60 &&
+        !endingSoonChimedRef.current
+      ) {
+        endingSoonChimedRef.current = true;
+        setEndingSoon(true);
+        if (settings.soundEnabled) playGentleChime('endingSoon');
+      }
+
       if (nextRem <= 0) {
         setRunning(false);
+        setEndingSoon(false);
+        setAmbientSoundState('off');
+        stopAmbientSound(1.2);
         if (settings.soundEnabled) playGentleChime('complete');
         const roundedActual = Math.max(1, Math.round(nextElap / 60));
         const task = activeTasksRef.current.find((t) => t.id === selectedTaskIdRef.current);
@@ -233,6 +300,9 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const selectDuration = useCallback((mins: number, nextMode: 'starter' | 'focus' | 'custom') => {
     const safe = Math.max(1, Math.min(180, Math.round(mins)));
     setRunning(false);
+    setIsBreak(false);
+    setEndingSoon(false);
+    endingSoonChimedRef.current = false;
     setDurationMinutes(safe);
     setMode(nextMode);
     setRemainingSeconds(safe * 60);
@@ -248,8 +318,33 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   const startDuration = useCallback((mins: number, nextMode: 'starter' | 'focus' | 'custom') => {
     const safe = Math.max(1, Math.min(180, Math.round(mins)));
     const nextSeconds = safe * 60;
+    setIsBreak(false);
+    setEndingSoon(false);
+    endingSoonChimedRef.current = false;
     setDurationMinutes(safe);
     setMode(nextMode);
+    setRemainingSeconds(nextSeconds);
+    remainingRef.current = nextSeconds;
+    setElapsedSeconds(0);
+    elapsedRef.current = 0;
+    setParkedInSession(0);
+    setSessionStartedAt(new Date().toISOString());
+    setShowFinishCard(false);
+    setShowCheckIn(false);
+    lastCheckInSecRef.current = 0;
+    tickAnchorRef.current = { atMs: Date.now(), remaining: nextSeconds, elapsed: 0 };
+    setSessionEpoch((e) => e + 1);
+    setRunning(true);
+  }, []);
+
+  const startBreak = useCallback((mins = 3) => {
+    const safe = Math.max(1, Math.min(30, Math.round(mins)));
+    const nextSeconds = safe * 60;
+    setIsBreak(true);
+    setEndingSoon(false);
+    endingSoonChimedRef.current = false;
+    setDurationMinutes(safe);
+    setMode('custom');
     setRemainingSeconds(nextSeconds);
     remainingRef.current = nextSeconds;
     setElapsedSeconds(0);
@@ -422,6 +517,9 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const skipFinishCard = useCallback(() => {
     setShowFinishCard(false);
+    setIsBreak(false);
+    setEndingSoon(false);
+    endingSoonChimedRef.current = false;
     setElapsedSeconds(0);
     elapsedRef.current = 0;
     const resetSec = durationMinutesRef.current * 60;
@@ -465,8 +563,14 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setStepIndex,
       durationMinutes,
       mode,
+      isBreak,
+      endingSoon,
       activeCrumbId,
       setActiveCrumbId,
+      ambientSound,
+      ambientVolume,
+      setAmbientSound,
+      setAmbientVolume,
       running,
       remainingSeconds,
       elapsedSeconds,
@@ -487,6 +591,7 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       sessionEpoch,
       selectDuration,
       startDuration,
+      startBreak,
       toggleRun,
       pauseTimer,
       prepareWrapUp,
@@ -501,7 +606,13 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       stepIndex,
       durationMinutes,
       mode,
+      isBreak,
+      endingSoon,
       activeCrumbId,
+      ambientSound,
+      ambientVolume,
+      setAmbientSound,
+      setAmbientVolume,
       running,
       remainingSeconds,
       elapsedSeconds,
@@ -518,6 +629,7 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       sessionEpoch,
       selectDuration,
       startDuration,
+      startBreak,
       toggleRun,
       pauseTimer,
       prepareWrapUp,

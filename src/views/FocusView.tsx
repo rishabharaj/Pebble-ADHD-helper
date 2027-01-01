@@ -4,6 +4,8 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Coffee,
+  Headphones,
   Pause,
   PauseCircle,
   Play,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import { usePebble } from '../context/PebbleContext';
 import { useFocusTimer } from '../context/FocusTimerContext';
+import type { AmbientSoundType } from '../lib/audio';
 import { assistBreakDown } from '../lib/aiClient';
 import { computeCalibration, getCategoryCalibrationStats } from '../lib/calibration';
 import { suggestResumeStepLocal } from '../lib/localAssistant';
@@ -32,6 +35,13 @@ const PRESETS = [
   { label: '15m', minutes: 15, mode: 'focus' as const },
   { label: '25m', minutes: 25, mode: 'focus' as const },
   { label: '45m', minutes: 45, mode: 'focus' as const },
+];
+
+const AMBIENT_SOUNDS: Array<{ id: AmbientSoundType; label: string }> = [
+  { id: 'off', label: 'Off' },
+  { id: 'brown', label: 'Brown noise' },
+  { id: 'pink', label: 'Pink noise' },
+  { id: 'rain', label: 'Soft rain' },
 ];
 
 export const FocusView: React.FC = () => {
@@ -59,7 +69,13 @@ export const FocusView: React.FC = () => {
     setStepIndex,
     durationMinutes,
     mode,
+    isBreak,
+    endingSoon,
     setActiveCrumbId,
+    ambientSound,
+    ambientVolume,
+    setAmbientSound,
+    setAmbientVolume,
     running,
     remainingSeconds,
     elapsedSeconds,
@@ -78,6 +94,7 @@ export const FocusView: React.FC = () => {
     sessionEpoch,
     selectDuration,
     startDuration,
+    startBreak,
     toggleRun,
     pauseTimer,
     prepareWrapUp,
@@ -93,8 +110,22 @@ export const FocusView: React.FC = () => {
   const [scratchInput, setScratchInput] = useState('');
   const [showControlsWhileRunning, setShowControlsWhileRunning] = useState(false);
   const [showExactMinutes, setShowExactMinutes] = useState(false);
+  const [estMinDraft, setEstMinDraft] = useState<string>(String(estMinInput));
+  const [actualMinDraft, setActualMinDraft] = useState<string>(String(actualMinInput));
   const [showHistory, setShowHistory] = useState(false);
   const [breakingDown, setBreakingDown] = useState(false);
+
+  const parsedCustomMinutes = Number(customMinutes);
+  const customMinutesValid =
+    customMinutes.trim() !== '' && Number.isFinite(parsedCustomMinutes) && parsedCustomMinutes >= 1;
+
+  useEffect(() => {
+    setEstMinDraft(String(estMinInput));
+  }, [estMinInput]);
+
+  useEffect(() => {
+    setActualMinDraft(String(actualMinInput));
+  }, [actualMinInput]);
 
   useEffect(() => {
     setShowControlsWhileRunning(false);
@@ -126,6 +157,7 @@ export const FocusView: React.FC = () => {
 
   const handleInstantPauseAndSave = async () => {
     pauseTimer();
+    setAmbientSound('off');
     const titleToSave = currentTask?.title ?? (freeformLabel.trim() || 'Quiet focus');
     const suggestedNext = currentTask
       ? suggestResumeStepLocal(currentTask, stepIndex)
@@ -265,7 +297,17 @@ export const FocusView: React.FC = () => {
             </div>
           ) : null}
 
-          {currentTask ? (
+          {isBreak ? (
+            <div className="text-center space-y-1">
+              <p className="type-heading inline-flex items-center justify-center gap-2">
+                <Coffee size={18} style={{ color: 'var(--accent)' }} />
+                Gentle transition break
+              </p>
+              <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                Sip water, drop your shoulders, look away from the screen — no scroll trap.
+              </p>
+            </div>
+          ) : currentTask ? (
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="type-meta font-semibold" style={{ color: 'var(--accent)' }}>
@@ -392,10 +434,13 @@ export const FocusView: React.FC = () => {
                     );
                   })}
                   <form
+                    noValidate
                     onSubmit={(e) => {
                       e.preventDefault();
-                      const parsed = Number(customMinutes);
-                      if (parsed >= 1) selectDuration(parsed, 'custom');
+                      if (!customMinutesValid) return;
+                      const clamped = Math.max(1, Math.min(180, Math.round(parsedCustomMinutes)));
+                      selectDuration(clamped, 'custom');
+                      setCustomMinutes(String(clamped));
                     }}
                     className="inline-flex items-center gap-1"
                   >
@@ -409,14 +454,22 @@ export const FocusView: React.FC = () => {
                       className="pebble-input w-16 px-2 py-1 text-center tabular-nums"
                       style={{ minHeight: 36, fontSize: 'var(--text-meta)' }}
                     />
-                    <Button type="submit" variant="ghost" size="sm">
+                    <Button type="submit" variant="ghost" size="sm" disabled={!customMinutesValid}>
                       Set
                     </Button>
                   </form>
                 </>
               ) : (
-                <span className="type-meta" style={{ color: 'var(--text-muted)' }}>
-                  Quiet mode active — tap Adjust above to change time
+                <span
+                  className="type-meta text-center"
+                  role={endingSoon ? 'status' : undefined}
+                  style={{ color: endingSoon ? 'var(--warm)' : 'var(--text-muted)' }}
+                >
+                  {isBreak
+                    ? 'Resting — timer will chime gently when break wraps up'
+                    : endingSoon
+                      ? 'About 1 minute left — start wrapping up this step gently'
+                      : 'Quiet mode active — tap Adjust above to change time'}
                 </span>
               )}
             </div>
@@ -492,6 +545,55 @@ export const FocusView: React.FC = () => {
             </div>
           ) : null}
 
+          {/* 100% Offline Web Audio Ambient Focus Soundscapes */}
+          <div className="pt-4 border-t pebble-divider space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span
+                className="type-meta font-medium inline-flex items-center gap-1.5"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <Headphones size={14} aria-hidden="true" />
+                Offline focus audio (Web Audio, $0)
+              </span>
+              {ambientSound !== 'off' ? (
+                <label className="inline-flex items-center gap-2 type-meta" style={{ color: 'var(--text-muted)' }}>
+                  <span>Volume</span>
+                  <input
+                    type="range"
+                    min={0.05}
+                    max={1}
+                    step={0.05}
+                    value={ambientVolume}
+                    onChange={(e) => setAmbientVolume(Number(e.target.value))}
+                    aria-label="Focus audio volume"
+                    className="pebble-range w-24"
+                  />
+                </label>
+              ) : null}
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Ambient focus sound">
+              {AMBIENT_SOUNDS.map((sound) => {
+                const active = ambientSound === sound.id;
+                return (
+                  <button
+                    key={sound.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setAmbientSound(sound.id)}
+                    className="type-meta rounded-full px-3 min-h-[36px] font-medium cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                      color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      border: `1px solid ${active ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
+                    }}
+                  >
+                    {sound.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <form onSubmit={handleParkThought} className="pt-4 border-t pebble-divider space-y-2">
             <label
               htmlFor="focus-scratch"
@@ -508,7 +610,7 @@ export const FocusView: React.FC = () => {
                 value={scratchInput}
                 onChange={(e) => setScratchInput(e.target.value)}
                 placeholder="Remember to buy soap"
-                className="pebble-input flex-1 px-4 py-2"
+                className="pebble-input flex-1 min-w-0 px-3 sm:px-4 py-2"
               />
               <Button type="submit" variant="secondary" size="md" disabled={!scratchInput.trim()}>
                 <Plus size={16} />
@@ -520,7 +622,25 @@ export const FocusView: React.FC = () => {
 
       {/* Wrap-Up Card */}
       {showFinishCard ? (
-        mode === 'starter' ? (
+        isBreak ? (
+          <Card tone="accent" className="space-y-4">
+            <div className="space-y-1">
+              <h2 className="type-heading">Break complete — nice reset.</h2>
+              <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                Ready for one tiny 2-minute step, or done for now?
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={() => startDuration(2, 'starter')}>
+                <Play size={14} />
+                Start 2m starter
+              </Button>
+              <Button variant="secondary" size="sm" onClick={skipFinishCard}>
+                Done for now
+              </Button>
+            </div>
+          </Card>
+        ) : mode === 'starter' ? (
           <Card tone="accent" className="space-y-4">
             <div className="space-y-1">
               <h2 className="type-heading">You crossed the starting line.</h2>
@@ -533,6 +653,10 @@ export const FocusView: React.FC = () => {
                 <Play size={14} />
                 Keep going (5m)
               </Button>
+              <Button variant="warm" size="sm" onClick={() => startBreak(3)}>
+                <Coffee size={14} />
+                3m stretch break
+              </Button>
               <Button variant="secondary" size="sm" onClick={skipFinishCard}>
                 Done for now
               </Button>
@@ -543,7 +667,7 @@ export const FocusView: React.FC = () => {
             <div className="space-y-1">
               <h2 className="type-heading">Nice pause — how did that time feel?</h2>
               <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
-                One tap helps Pebble suggest kinder time buffers later — or just skip.
+                One tap helps Pebble suggest kinder time buffers later — or take a bounded 3m break.
               </p>
             </div>
             {!showExactMinutes ? (
@@ -556,6 +680,10 @@ export const FocusView: React.FC = () => {
                 </Button>
                 <Button variant="warm" size="sm" onClick={() => void handleQuickCalOutcome('longer')}>
                   Took longer
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => startBreak(3)}>
+                  <Coffee size={14} />
+                  3m stretch break
                 </Button>
                 <Button variant="ghost" size="sm" onClick={() => setShowExactMinutes(true)}>
                   Adjust minutes
@@ -575,8 +703,17 @@ export const FocusView: React.FC = () => {
                       type="number"
                       min={1}
                       max={360}
-                      value={estMinInput}
-                      onChange={(e) => setEstMinInput(Number(e.target.value) || 1)}
+                      value={estMinDraft}
+                      onChange={(e) => {
+                        setEstMinDraft(e.target.value);
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n >= 1) setEstMinInput(Math.min(360, Math.round(n)));
+                      }}
+                      onBlur={() => {
+                        const clamped = Math.max(1, Math.min(360, Math.round(Number(estMinDraft)) || 1));
+                        setEstMinInput(clamped);
+                        setEstMinDraft(String(clamped));
+                      }}
                       className="pebble-input w-full px-3 py-2 tabular-nums"
                     />
                   </label>
@@ -588,8 +725,17 @@ export const FocusView: React.FC = () => {
                       type="number"
                       min={1}
                       max={360}
-                      value={actualMinInput}
-                      onChange={(e) => setActualMinInput(Number(e.target.value) || 1)}
+                      value={actualMinDraft}
+                      onChange={(e) => {
+                        setActualMinDraft(e.target.value);
+                        const n = Number(e.target.value);
+                        if (Number.isFinite(n) && n >= 1) setActualMinInput(Math.min(360, Math.round(n)));
+                      }}
+                      onBlur={() => {
+                        const clamped = Math.max(1, Math.min(360, Math.round(Number(actualMinDraft)) || 1));
+                        setActualMinInput(clamped);
+                        setActualMinDraft(String(clamped));
+                      }}
                       className="pebble-input w-full px-3 py-2 tabular-nums"
                     />
                   </label>

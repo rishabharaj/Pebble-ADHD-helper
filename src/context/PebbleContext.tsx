@@ -151,10 +151,35 @@ const PebbleContext = createContext<PebbleContextValue | null>(null);
 export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [view, setView] = useState<AppView>('today');
-  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [view, setView] = useState<AppView>(() => {
+    if (typeof window === 'undefined') return 'today';
+    const v = new URLSearchParams(window.location.search).get('view');
+    const valid: AppView[] = ['today', 'capture', 'tasks', 'focus', 'routines', 'settings'];
+    return v && valid.includes(v as AppView) ? (v as AppView) : 'today';
+  });
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('capture') === '1';
+  });
   const [focusLaunch, setFocusLaunch] = useState<ActiveFocusLaunch | null>(null);
   const [timerResetKey, setTimerResetKey] = useState(0);
+
+  // Strip one-shot PWA launch shortcut params so refreshing doesn't re-open the modal.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('capture') || params.has('view')) {
+      params.delete('capture');
+      params.delete('view');
+      const next = params.toString();
+      const cleanUrl = `${window.location.pathname}${next ? `?${next}` : ''}${window.location.hash}`;
+      try {
+        window.history.replaceState(null, '', cleanUrl);
+      } catch {
+        // Ignore in restricted history contexts.
+      }
+    }
+  }, []);
 
   const [thoughts, setThoughts] = useState<Thought[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -225,7 +250,7 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const notify = useCallback(
     (message: string, action?: ToastNotice['action']) => {
       const id = uid('toast');
-      setToasts((prev) => [...prev.slice(-2), { id, message, action }]);
+      setToasts((prev) => [...prev.slice(-1), { id, message, action }]);
       const timer = window.setTimeout(() => {
         dismissToast(id);
       }, action ? 6000 : 3600);

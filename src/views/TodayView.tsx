@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ChevronRight,
   Clock,
   Coffee,
+  Hourglass,
   Inbox,
   PauseCircle,
   Pencil,
@@ -27,6 +28,7 @@ import {
   toLocalDateKey,
 } from '../lib/dates';
 import { suggestDailyPlanLocal } from '../lib/localAssistant';
+import { computeWaitingWindow, offsetHHMM } from '../lib/waitingMode';
 import { formatMinutes } from '../lib/utils';
 import { CATEGORY_LABELS, type Breadcrumb, type EnergyLevel, type Task, type TaskCategory } from '../types';
 import { Badge, Button, Card } from '../components/ui/Primitives';
@@ -88,6 +90,21 @@ export const TodayView: React.FC = () => {
   const [crumbNoteDraft, setCrumbNoteDraft] = useState('');
   const [crumbNextDraft, setCrumbNextDraft] = useState('');
   const [showAllBreadcrumbs, setShowAllBreadcrumbs] = useState(false);
+  const [waitingOpen, setWaitingOpen] = useState(false);
+  const [waitingUntil, setWaitingUntil] = useState('');
+  const [waitingTick, setWaitingTick] = useState(0);
+
+  useEffect(() => {
+    if (!waitingUntil) return undefined;
+    const id = window.setInterval(() => setWaitingTick((t) => t + 1), 30_000);
+    return () => window.clearInterval(id);
+  }, [waitingUntil]);
+
+  const waitingWindow = useMemo(() => {
+    if (!waitingUntil) return null;
+    void waitingTick;
+    return computeWaitingWindow(waitingUntil, tasks, focusSessions);
+  }, [focusSessions, tasks, waitingTick, waitingUntil]);
 
   const todayKey = toLocalDateKey();
   const activeBreadcrumbs = useMemo(() => breadcrumbs.filter((b) => b.active), [breadcrumbs]);
@@ -816,9 +833,141 @@ export const TodayView: React.FC = () => {
           </section>
         ) : null}
 
+        {/* Waiting-Mode Time-Window Helper (dissolves "waiting for an appointment" paralysis) */}
+        {!showFreshEmpty || settings.hasDismissedDemoHint ? (
+          <Card tone="subtle" className="p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setWaitingOpen((o) => !o)}
+                aria-expanded={waitingOpen || Boolean(waitingUntil)}
+                className="flex items-center gap-2 text-left cursor-pointer"
+              >
+                <Hourglass size={16} style={{ color: 'var(--accent)' }} aria-hidden="true" />
+                <span className="type-meta font-semibold">
+                  {waitingWindow && waitingWindow.status === 'ok'
+                    ? `Waiting mode: ${formatMinutes(waitingWindow.usableMinutes)} usable before ${waitingWindow.targetLabel}`
+                    : 'In waiting mode? Set your next appointment time'}
+                </span>
+              </button>
+              {waitingUntil ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWaitingUntil('');
+                    setWaitingOpen(false);
+                  }}
+                  className="type-meta underline underline-offset-4 cursor-pointer"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Clear
+                </button>
+              ) : null}
+            </div>
+
+            {waitingOpen || waitingUntil ? (
+              <div className="space-y-3 pt-2 border-t pebble-divider">
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="inline-flex items-center gap-2 type-meta" style={{ color: 'var(--text-muted)' }}>
+                    <span>Next thing at</span>
+                    <input
+                      type="time"
+                      value={waitingUntil}
+                      onChange={(e) => setWaitingUntil(e.target.value)}
+                      aria-label="Next appointment or event time"
+                      className="pebble-input px-3 py-1.5 tabular-nums"
+                      style={{ minHeight: 36, fontSize: 'var(--text-meta)' }}
+                    />
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {[
+                      { label: '+45m', mins: 45 },
+                      { label: '+1h', mins: 60 },
+                      { label: '+2h', mins: 120 },
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => setWaitingUntil(offsetHHMM(preset.mins))}
+                        className="type-meta rounded-full px-2.5 min-h-[32px] font-medium cursor-pointer"
+                        style={{
+                          backgroundColor: 'var(--surface)',
+                          color: 'var(--text-muted)',
+                          border: '1px solid var(--border-subtle)',
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {waitingWindow ? (
+                  waitingWindow.status === 'passed' ? (
+                    <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                      {waitingWindow.targetLabel} has already passed today — pick a later time or clear it.
+                    </p>
+                  ) : waitingWindow.status === 'too_soon' ? (
+                    <p className="type-meta" style={{ color: 'var(--warm)' }}>
+                      Only ~{formatMinutes(waitingWindow.minutesUntil)} until {waitingWindow.targetLabel}. Totally fine to just breathe, grab water, and get ready.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                        {formatMinutes(waitingWindow.minutesUntil)} until {waitingWindow.targetLabel} ·{' '}
+                        <strong style={{ color: 'var(--text)' }}>
+                          ~{formatMinutes(waitingWindow.usableMinutes)} comfortable window
+                        </strong>{' '}
+                        (includes a {waitingWindow.bufferMinutes}m transition buffer).
+                      </p>
+                      {waitingWindow.fittingTasks.length > 0 ? (
+                        <ul className="space-y-2">
+                          {waitingWindow.fittingTasks.map(({ task, calibratedMinutes }) => (
+                            <li
+                              key={task.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] px-3 py-2"
+                              style={{
+                                backgroundColor: 'var(--surface)',
+                                border: '1px solid var(--border-subtle)',
+                              }}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="type-body font-medium truncate">{task.title}</p>
+                                <p className="type-meta tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                  Fits easily (~{formatMinutes(calibratedMinutes)})
+                                </p>
+                              </div>
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => handleStartTwoMin(task)}
+                              >
+                                <Play size={14} />
+                                Start 2 min
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                          No full active task fits in ~{formatMinutes(waitingWindow.usableMinutes)} — you can still do a 2-minute starter or rest guilt-free.
+                        </p>
+                      )}
+                    </div>
+                  )
+                ) : (
+                  <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                    Pick a clock time or quick preset to see what comfortably fits before you need to leave.
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </Card>
+        ) : null}
+
         {/* Gentle Parked Thoughts Pointer (count-free) */}
         {hasInboxThoughts ? (
-          <Card className="p-4 flex items-center justify-between gap-4">
+          <Card className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
             <div className="flex items-center gap-3 min-w-0">
               <span className="pebble-medallion pebble-medallion-slate" aria-hidden="true">
                 <Inbox size={18} strokeWidth={1.85} />
@@ -833,7 +982,7 @@ export const TodayView: React.FC = () => {
             <Button
               variant="secondary"
               size="sm"
-              className="shrink-0"
+              className="self-start sm:self-center shrink-0"
               onClick={() => setView('capture')}
             >
               Open notes

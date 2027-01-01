@@ -191,24 +191,27 @@ export const QuickCaptureModal: React.FC = () => {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2">
               {previewCount === 1 ? (
                 <Button
                   type="button"
                   variant="warm"
                   size="sm"
+                  className="w-full sm:w-auto"
                   onClick={() => void handleStartNow()}
                 >
                   <Sparkles size={14} />
                   Start 2m now
                 </Button>
               ) : null}
-              <Button variant="ghost" size="sm" onClick={() => setQuickCaptureOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" size="md" disabled={!text.trim()}>
-                {previewCount > 1 ? `Save ${previewCount}` : 'Save'}
-              </Button>
+              <div className="flex items-center justify-end gap-2">
+                <Button variant="ghost" size="sm" onClick={() => setQuickCaptureOpen(false)}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" size="md" disabled={!text.trim()}>
+                  {previewCount > 1 ? `Save ${previewCount}` : 'Save'}
+                </Button>
+              </div>
             </div>
           </div>
         </form>

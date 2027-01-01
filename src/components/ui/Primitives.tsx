@@ -262,6 +262,7 @@ export const AutoResizeTextarea: React.FC<AutoResizeTextareaProps> = ({
     const cleanups: Array<() => void> = [];
 
     if (typeof ResizeObserver !== 'undefined') {
+      let rafId: number | null = null;
       const ro = new ResizeObserver((entries) => {
         const nextWidth = Math.round(entries[0]?.contentRect.width ?? el.clientWidth);
         if (lastWidthRef.current === null) {
@@ -270,11 +271,18 @@ export const AutoResizeTextarea: React.FC<AutoResizeTextareaProps> = ({
         }
         if (nextWidth !== lastWidthRef.current) {
           lastWidthRef.current = nextWidth;
-          resize();
+          if (rafId !== null) window.cancelAnimationFrame(rafId);
+          rafId = window.requestAnimationFrame(() => {
+            rafId = null;
+            resize();
+          });
         }
       });
       ro.observe(el);
-      cleanups.push(() => ro.disconnect());
+      cleanups.push(() => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId);
+        ro.disconnect();
+      });
     }
 
     if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {

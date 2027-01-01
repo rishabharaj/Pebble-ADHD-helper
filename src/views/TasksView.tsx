@@ -58,9 +58,11 @@ export const TasksView: React.FC = () => {
   const [notes, setNotes] = useState('');
   const [category, setCategory] = useState<TaskCategory>('other');
   const [effort, setEffort] = useState<TaskEffort>('medium');
-  const [estimatedMinutes, setEstimatedMinutes] = useState(20);
+  const [estimatedMinutesInput, setEstimatedMinutesInput] = useState('20');
   const [dueDate, setDueDate] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const estimatedMinutes = Math.max(1, Math.min(480, Math.round(Number(estimatedMinutesInput)) || 20));
 
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [granularity, setGranularity] = useState<GranularityLevel>(3);
@@ -81,7 +83,7 @@ export const TasksView: React.FC = () => {
     notes: string;
     category: TaskCategory;
     effort: TaskEffort;
-    estimatedMinutes: number;
+    estimatedMinutes: string;
     dueDate: string;
   } | null>(null);
 
@@ -159,7 +161,7 @@ export const TasksView: React.FC = () => {
     setNotes('');
     setDueDate('');
     setCategory('other');
-    setEstimatedMinutes(20);
+    setEstimatedMinutesInput('20');
     setShowAdvanced(false);
     setTab('active');
     setSearchQuery('');
@@ -170,7 +172,7 @@ export const TasksView: React.FC = () => {
   const handleSuggestEstimate = async () => {
     if (!title.trim()) return;
     const res = await assistEstimate(title, settings);
-    setEstimatedMinutes(res.data.minutes);
+    setEstimatedMinutesInput(String(res.data.minutes));
     notify(`Suggested ${res.data.minutes}m (${res.modelLabel})`);
   };
 
@@ -346,7 +348,7 @@ export const TasksView: React.FC = () => {
       notes: task.notes ?? '',
       category: task.category,
       effort: task.effort,
-      estimatedMinutes: task.estimatedMinutes,
+      estimatedMinutes: String(task.estimatedMinutes),
       dueDate: task.dueDate ?? '',
     });
   };
@@ -359,7 +361,7 @@ export const TasksView: React.FC = () => {
       notes: editDraft.notes.trim() || undefined,
       category: editDraft.category,
       effort: editDraft.effort,
-      estimatedMinutes: Math.max(1, Math.min(480, Math.round(editDraft.estimatedMinutes) || 1)),
+      estimatedMinutes: Math.max(1, Math.min(480, Math.round(Number(editDraft.estimatedMinutes)) || 1)),
       dueDate: editDraft.dueDate || undefined,
     });
     setEditingTaskId(null);
@@ -485,8 +487,9 @@ export const TasksView: React.FC = () => {
                     type="number"
                     min={1}
                     max={480}
-                    value={estimatedMinutes}
-                    onChange={(e) => setEstimatedMinutes(Math.max(1, Number(e.target.value) || 1))}
+                    value={estimatedMinutesInput}
+                    onChange={(e) => setEstimatedMinutesInput(e.target.value)}
+                    onBlur={() => setEstimatedMinutesInput(String(estimatedMinutes))}
                     className="pebble-input w-full px-3 py-2 tabular-nums"
                   />
                 </label>
@@ -915,7 +918,19 @@ export const TasksView: React.FC = () => {
                               value={editDraft.estimatedMinutes}
                               onChange={(e) =>
                                 setEditDraft((d) =>
-                                  d ? { ...d, estimatedMinutes: Math.max(1, Number(e.target.value) || 1) } : d,
+                                  d ? { ...d, estimatedMinutes: e.target.value } : d,
+                                )
+                              }
+                              onBlur={() =>
+                                setEditDraft((d) =>
+                                  d
+                                    ? {
+                                        ...d,
+                                        estimatedMinutes: String(
+                                          Math.max(1, Math.min(480, Math.round(Number(d.estimatedMinutes)) || 1)),
+                                        ),
+                                      }
+                                    : d,
                                 )
                               }
                               className="pebble-input w-full px-3 py-2 tabular-nums"
@@ -1100,7 +1115,7 @@ export const TasksView: React.FC = () => {
                         }}
                         placeholder="Add a tiny step"
                         aria-label={`Add step to ${task.title}`}
-                        className="pebble-input flex-1 px-4 py-2"
+                        className="pebble-input flex-1 min-w-0 px-3 sm:px-4 py-2"
                       />
                       <Button variant="secondary" size="md" onClick={() => void addCustomStep(task)}>
                         Add

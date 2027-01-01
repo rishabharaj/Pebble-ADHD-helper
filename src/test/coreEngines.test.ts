@@ -14,6 +14,7 @@ import { computeCalibration, getCategoryCalibrationStats } from '../lib/calibrat
 import { daysBetween, getLastNDays, toLocalDateKey } from '../lib/dates';
 import { containsMedicalAdvice, isMedicalQuery, sanitizeAssistantText } from '../lib/safety';
 import { assistBreakDown, assistOrganizeThoughts } from '../lib/aiClient';
+import { computeWaitingWindow, formatTime12h } from '../lib/waitingMode';
 import { isAllowedAIBaseUrl } from '../lib/utils';
 import { DEFAULT_SETTINGS, type FocusSession, type Task, type Thought } from '../types';
 
@@ -524,5 +525,59 @@ describe('aiClient transparency & fallback', () => {
     expect(isAllowedAIBaseUrl('http://insecure.example.com/v1')).toBe(false);
     expect(isAllowedAIBaseUrl('javascript:alert(1)')).toBe(false);
     expect(isAllowedAIBaseUrl('')).toBe(false);
+  });
+});
+
+describe('waiting-mode time-window helper', () => {
+  const mkTask = (
+    id: string,
+    title: string,
+    estimatedMinutes: number,
+    todaySlot: Task['todaySlot'] = 'none',
+  ): Task => ({
+    id,
+    title,
+    category: 'admin',
+    status: 'active',
+    effort: 'light',
+    todaySlot,
+    estimatedMinutes,
+    steps: [],
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  });
+
+  it('formats 24h clock times into friendly 12h labels', () => {
+    expect(formatTime12h('00:05')).toBe('12:05 AM');
+    expect(formatTime12h('12:00')).toBe('12:00 PM');
+    expect(formatTime12h('15:30')).toBe('3:30 PM');
+  });
+
+  it('protects an automatic transition buffer and ranks fitting tasks by Today priority', () => {
+    const now = new Date(2026, 4, 15, 13, 0, 0); // 1:00 PM
+    const tasks = [
+      mkTask('t_huge', 'Deep project', 90, 'anchor'),
+      mkTask('t_light', 'Reply to advisor', 15, 'light'),
+      mkTask('t_quick', 'Water plants', 5, 'none'),
+      mkTask('t_anchor_fit', 'Submit form', 25, 'anchor'),
+    ];
+    // Target 2:00 PM -> 60m until -> 15m buffer -> 45m usable
+    const win = computeWaitingWindow('14:00', tasks, [], now);
+    expect(win).not.toBeNull();
+    expect(win!.status).toBe('ok');
+    expect(win!.minutesUntil).toBe(60);
+    expect(win!.bufferMinutes).toBe(15);
+    expect(win!.usableMinutes).toBe(45);
+    expect(win!.fittingTasks.map((f) => f.task.id)).toEqual([
+      't_anchor_fit',
+      't_light',
+      't_quick',
+    ]);
+  });
+
+  it('handles passed times and very short buffers gently without guilt', () => {
+    const now = new Date(2026, 4, 15, 14, 0, 0);
+    expect(computeWaitingWindow('13:30', [], [], now)?.status).toBe('passed');
+    expect(computeWaitingWindow('14:04', [], [], now)?.status).toBe('too_soon');
   });
 });

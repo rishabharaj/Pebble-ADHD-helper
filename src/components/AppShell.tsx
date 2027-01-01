@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   CheckSquare,
   Compass,
@@ -46,6 +46,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   } = usePebble();
 
   const activeCrumbCount = breadcrumbs.filter((b) => b.active).length;
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
+  }, [view]);
   const {
     hasActiveSession,
     running: timerRunning,
@@ -175,7 +181,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between gap-2 px-4 h-[64px] pebble-mobile-header">
           <div className="flex items-center gap-2 min-w-0">
             <PebbleMark size={32} />
-            <span className="type-heading truncate">Pebble</span>
+            <span
+              className={cn(
+                'type-heading truncate',
+                showTimerIndicator && 'hidden min-[380px]:inline',
+              )}
+            >
+              Pebble
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -229,11 +242,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
 
       {/* Floating Glass Pill Dock (Mobile & Tablet < 1024px) */}
       <div
-        className="lg:hidden fixed inset-x-4 z-30 flex justify-center pointer-events-none"
+        className="lg:hidden fixed inset-x-3 sm:inset-x-4 z-30 flex justify-center pointer-events-none"
         style={{ bottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}
       >
         <nav
-          className="pebble-dock pointer-events-auto flex items-center justify-between gap-1 p-2 w-full max-w-[440px]"
+          className="pebble-dock pointer-events-auto flex items-center justify-between gap-1 p-1.5 w-full max-w-[440px]"
           aria-label="Mobile navigation"
         >
           {NAV_ITEMS.map((item) => {
@@ -247,55 +260,56 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 aria-current={active ? 'page' : undefined}
                 aria-label={item.label}
                 className={cn(
-                  'relative flex items-center justify-center gap-1 rounded-full min-h-[44px] min-w-[44px] cursor-pointer transition-colors',
-                  active ? 'pebble-dock-item-active px-4' : 'px-3',
+                  'pebble-dock-item relative flex-1 min-w-0 flex flex-col items-center justify-center gap-0.5 rounded-full h-[50px] px-1 cursor-pointer transition-colors',
+                  active && 'pebble-dock-item-active',
                 )}
-                style={!active ? { color: 'var(--text-muted)' } : undefined}
               >
-                <Icon size={18} strokeWidth={active ? 2.2 : 1.75} />
+                <span className="relative inline-flex items-center justify-center">
+                  <Icon size={19} strokeWidth={active ? 2.2 : 1.75} />
+                  {item.id === 'today' && activeCrumbCount > 0 && !active ? (
+                    <span
+                      className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full"
+                      style={{ backgroundColor: 'var(--warm)' }}
+                    >
+                      <span className="sr-only">Paused spot waiting to resume</span>
+                    </span>
+                  ) : null}
+                  {item.id === 'focus' && showTimerIndicator && !active ? (
+                    <span
+                      className="absolute -top-0.5 -right-1.5 w-2 h-2 rounded-full"
+                      style={{
+                        backgroundColor: timerFinished || !timerRunning ? 'var(--warm)' : 'var(--accent)',
+                      }}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                </span>
                 {active ? (
-                  <span className="type-meta font-semibold whitespace-nowrap">{item.label}</span>
+                  <span className="text-[11px] leading-none font-semibold whitespace-nowrap">
+                    {item.label}
+                  </span>
                 ) : (
                   <span className="sr-only">{item.label}</span>
                 )}
-                {item.id === 'today' && activeCrumbCount > 0 && !active ? (
-                  <span
-                    className="absolute top-2 right-2 w-2 h-2 rounded-full"
-                    style={{ backgroundColor: 'var(--warm)' }}
-                  >
-                    <span className="sr-only">Paused spot waiting to resume</span>
-                  </span>
-                ) : null}
-                {item.id === 'focus' && showTimerIndicator && !active ? (
-                  <span
-                    className="absolute top-2 right-2 w-2 h-2 rounded-full"
-                    style={{
-                      backgroundColor: timerFinished || !timerRunning ? 'var(--warm)' : 'var(--accent)',
-                    }}
-                    aria-hidden="true"
-                  />
-                ) : null}
               </button>
             );
           })}
         </nav>
       </div>
 
-      {/* Calm Non-Intrusive Toasts */}
+      {/* Calm Non-Intrusive Toasts (top-right on desktop, above dock on mobile) */}
       <div
-        className="fixed bottom-24 lg:bottom-6 right-4 left-4 sm:left-auto z-50 flex flex-col gap-2 pointer-events-none sm:min-w-[280px] sm:max-w-sm"
+        className="fixed bottom-[84px] lg:top-6 lg:bottom-auto right-3 left-3 sm:left-auto sm:right-4 z-50 flex flex-col gap-2 pointer-events-none sm:min-w-[280px] sm:max-w-sm"
         aria-live="polite"
         aria-atomic="true"
       >
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="pebble-modal-enter pointer-events-auto flex items-center justify-between gap-4 rounded-[16px] px-4 py-3 type-body"
+            className="pebble-modal-enter pebble-modal-glass pointer-events-auto flex items-center justify-between gap-4 rounded-[16px] px-4 py-3 type-body"
             style={{
-              backgroundColor: 'var(--surface)',
               color: 'var(--text)',
-              border: '1px solid var(--border-strong)',
-              boxShadow: 'var(--shadow-dock)',
+              borderColor: 'var(--border-strong)',
             }}
           >
             <span className="flex-1 min-w-0">{toast.message}</span>

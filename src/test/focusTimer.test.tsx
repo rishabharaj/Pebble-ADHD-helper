@@ -535,7 +535,70 @@ describe('FocusView quiet mode, 1-tap start, wrap-up calibration & modal accessi
     await flushMicrotasks();
     fireEvent.click(screen.getByRole('button', { name: /About right/i }));
     await flushMicrotasks(12);
-    loaded = await db.loadAllData();
-    expect(loaded.breadcrumbs.find((b) => b.id === 'crumb_a')?.active).toBe(true);
+    const loadedAfter = await db.loadAllData();
+    expect(loadedAfter.breadcrumbs.find((b) => b.id === 'crumb_a')?.active).toBe(true);
+  });
+
+  it('supports offline focus soundscapes, 1-min soft warning, 3m stretch break, custom validation, and ?capture=1 shortcut', async () => {
+    const db = await import('../lib/db');
+    await saveSettings({ ...DEFAULT_SETTINGS, checkInMinutes: 0, hasDismissedDemoHint: true });
+
+    // Simulate PWA Home-Screen Quick Capture shortcut (?capture=1)
+    window.history.replaceState(null, '', '/?capture=1');
+    render(<App />);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(window.location.search).toBe('');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Navigate to Focus and verify custom minutes validation + clamping
+    fireEvent.click(screen.getAllByRole('button', { name: /^Focus$/i })[0]);
+    const customInput = (await screen.findByLabelText(/Custom minutes/i)) as HTMLInputElement;
+    const setBtn = screen.getByRole('button', { name: /^Set$/i });
+    fireEvent.change(customInput, { target: { value: '0' } });
+    expect(setBtn).toBeDisabled();
+    fireEvent.change(customInput, { target: { value: '999' } });
+    expect(setBtn).not.toBeDisabled();
+    fireEvent.click(setBtn);
+    expect(customInput.value).toBe('180');
+
+    // Toggle offline Brown noise and confirm volume slider appears
+    const brownBtn = screen.getByRole('button', { name: /Brown noise/i });
+    fireEvent.click(brownBtn);
+    expect(brownBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByLabelText(/Focus audio volume/i)).toBeInTheDocument();
+
+    // Run a 5m session to verify the 1-minute soft transition cue and 3m stretch break
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    fireEvent.click(screen.getByRole('button', { name: /^5m$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
+    await flushMicrotasks();
+
+    await act(async () => {
+      vi.advanceTimersByTime(250_000); // 4m 10s elapsed -> 50s remaining
+    });
+    await flushMicrotasks();
+    expect(screen.getByText(/About 1 minute left/i)).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(60_000); // finishes 5m session
+    });
+    await flushMicrotasks();
+    // Ambient sound fades out to Off on completion
+    expect(screen.getByRole('button', { name: /Brown noise/i })).toHaveAttribute('aria-pressed', 'false');
+
+    // Launch 1-tap 3m stretch break
+    fireEvent.click(screen.getByRole('button', { name: /3m stretch break/i }));
+    await flushMicrotasks();
+    expect(screen.getByText(/Gentle transition break/i)).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(181_000);
+    });
+    await flushMicrotasks();
+    expect(screen.getByText(/Break complete — nice reset/i)).toBeInTheDocument();
+    // Break never pollutes focusSessions calibration logs
+    const loaded = await db.loadAllData();
+    expect(loaded.focusSessions).toHaveLength(0);
   });
 });

@@ -297,7 +297,7 @@ export const RoutinesView: React.FC = () => {
         action={
           routines.length > 0 ? (
             <Button
-              variant={allEssentialsToday ? 'onDark' : 'glass'}
+              variant={allEssentialsToday ? 'primary' : 'glass'}
               size="sm"
               aria-pressed={allEssentialsToday}
               onClick={() => void setAllRoutinesMode(allEssentialsToday ? 'full' : 'essential')}
@@ -374,8 +374,8 @@ export const RoutinesView: React.FC = () => {
 
           return (
             <Card key={routine.id} className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4">
+                <div className="space-y-2 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="type-heading">{routine.title}</h2>
                     <Badge tone="neutral">{routine.anchorLabel}</Badge>
@@ -388,7 +388,7 @@ export const RoutinesView: React.FC = () => {
                   </p>
                   {!skipped && visibleSteps.length > 0 ? (
                     <div
-                      className="h-1 w-48 rounded-full overflow-hidden"
+                      className="h-1 w-full max-w-48 rounded-full overflow-hidden"
                       style={{ backgroundColor: 'var(--bg-subtle)' }}
                       aria-hidden="true"
                     >
@@ -403,7 +403,7 @@ export const RoutinesView: React.FC = () => {
                   ) : null}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto shrink-0">
                   <div
                     className="pebble-segment"
                     role="group"
@@ -426,6 +426,7 @@ export const RoutinesView: React.FC = () => {
                       Full
                     </button>
                   </div>
+                  <div className="flex items-center gap-1">
                   <Button
                     variant={editingRoutineId === routine.id ? 'warm' : 'ghost'}
                     size="sm"
@@ -487,6 +488,7 @@ export const RoutinesView: React.FC = () => {
                   >
                     <ChevronUp size={16} />
                   </Button>
+                  </div>
                 </div>
               </div>
 
@@ -628,7 +630,7 @@ export const RoutinesView: React.FC = () => {
                       }}
                       placeholder="Add a step to this routine"
                       aria-label={`Add step to ${routine.title}`}
-                      className="pebble-input flex-1 px-4 py-2"
+                      className="pebble-input flex-1 min-w-0 px-3 sm:px-4 py-2"
                     />
                     <Button variant="secondary" size="md" onClick={() => void addRoutineStep(routine)}>
                       Add

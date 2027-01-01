@@ -1,0 +1,36 @@
+{
+  "name": "Pebble — Calm Everyday Assistant",
+  "short_name": "Pebble",
+  "description": "A calm, local-first, non-medical everyday life assistant designed to reduce friction — one small step at a time.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#0c1110",
+  "theme_color": "#1f5c49",
+  "categories": ["productivity", "lifestyle"],
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Quick Capture",
+      "short_name": "Capture",
+      "description": "Unload a racing thought before it slips away",
+      "url": "/?capture=1",
+      "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    },
+    {
+      "name": "Focus Timer",
+      "short_name": "Focus",
+      "description": "Open the disappearing visual timer",
+      "url": "/?view=focus",
+      "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+    }
+  ]
+}
