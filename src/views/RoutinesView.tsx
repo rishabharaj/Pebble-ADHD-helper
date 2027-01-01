@@ -8,21 +8,20 @@ import {
   Pencil,
   Plus,
   RotateCcw,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { usePebble } from '../context/PebbleContext';
-import { getLastNDays, toLocalDateKey } from '../lib/dates';
+import { toLocalDateKey } from '../lib/dates';
 import { draftRoutineLocal } from '../lib/localAssistant';
 import { uid } from '../lib/utils';
 import type { Routine } from '../types';
+import { ConsistencyCalendar } from '../components/ConsistencyCalendar';
 import { AutoResizeTextarea, Badge, Button, Card, PageCanopy, SheetBody } from '../components/ui/Primitives';
 
 export const RoutinesView: React.FC = () => {
   const {
     routines,
     routineLogs,
-    activityDays,
     daysSinceLastActive,
     addRoutine,
     updateRoutine,
@@ -37,7 +36,6 @@ export const RoutinesView: React.FC = () => {
   } = usePebble();
 
   const [newGoal, setNewGoal] = useState('');
-  const [range, setRange] = useState<14 | 30>(14);
   const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
   const [routineMetaDraft, setRoutineMetaDraft] = useState<{ title: string; anchorLabel: string } | null>(null);
   const [showProgress, setShowProgress] = useState(false);
@@ -198,30 +196,6 @@ export const RoutinesView: React.FC = () => {
     });
     setNewStepInputs((prev) => ({ ...prev, [routine.id]: '' }));
   };
-
-  const recentDates = useMemo(() => getLastNDays(range), [range]);
-  const activityByDate = useMemo(
-    () => new Map(activityDays.map((d) => [d.date, d])),
-    [activityDays],
-  );
-
-  const totals = useMemo(() => {
-    let tasksStarted = 0;
-    let stepsCompleted = 0;
-    let sessionsResumed = 0;
-    let thoughtsCaptured = 0;
-    let activeDays = 0;
-    for (const d of activityDays) {
-      tasksStarted += d.tasksStarted;
-      stepsCompleted += d.stepsCompleted;
-      sessionsResumed += d.sessionsResumed;
-      thoughtsCaptured += d.thoughtsCaptured;
-      if (d.tasksStarted + d.stepsCompleted + d.sessionsResumed + d.thoughtsCaptured + d.routinesTouched > 0) {
-        activeDays += 1;
-      }
-    }
-    return { tasksStarted, stepsCompleted, sessionsResumed, thoughtsCaptured, activeDays };
-  }, [activityDays]);
 
   const handleDraftRoutine = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -721,92 +695,7 @@ export const RoutinesView: React.FC = () => {
             )}
           </button>
 
-          {showProgress ? (
-            <div className="space-y-4 pt-4 border-t pebble-divider">
-              <div className="flex items-center justify-end">
-                <div className="pebble-segment">
-                  {([14, 30] as const).map((days) => (
-                    <button
-                      key={days}
-                      type="button"
-                      data-active={range === days}
-                      onClick={() => setRange(days)}
-                      className="pebble-segment-item type-meta px-3 cursor-pointer"
-                    >
-                      {days}d
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div
-                className="flex flex-wrap gap-2"
-                role="list"
-                aria-label={`Presence over the last ${range} days`}
-              >
-                {recentDates.map((dateKey) => {
-                  const entry = activityByDate.get(dateKey);
-                  const score = entry
-                    ? entry.tasksStarted +
-                      entry.stepsCompleted +
-                      entry.sessionsResumed +
-                      entry.thoughtsCaptured +
-                      entry.routinesTouched
-                    : 0;
-                  const isToday = dateKey === todayKey;
-                  return (
-                    <div
-                      key={dateKey}
-                      role="listitem"
-                      title={score > 0 ? `${dateKey}: showed up (${score} actions)` : `${dateKey}: rest day`}
-                      className="type-meta w-8 h-8 rounded-full flex items-center justify-center font-semibold tabular-nums"
-                      style={{
-                        backgroundColor:
-                          score >= 5 ? 'var(--accent)' : score > 0 ? 'var(--accent-soft)' : 'var(--surface)',
-                        color:
-                          score >= 5 ? 'var(--accent-contrast)' : score > 0 ? 'var(--accent)' : 'var(--text-muted)',
-                        border: isToday
-                          ? '2px solid var(--warm)'
-                          : `1px solid ${score > 0 ? 'var(--accent-border)' : 'var(--border)'}`,
-                      }}
-                    >
-                      {Number(dateKey.slice(-2))}
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-                {[
-                  { label: 'Tasks started', value: totals.tasksStarted },
-                  { label: 'Steps completed', value: totals.stepsCompleted },
-                  { label: 'Spots resumed', value: totals.sessionsResumed },
-                  { label: 'Thoughts parked', value: totals.thoughtsCaptured },
-                ].map((stat) => (
-                  <div
-                    key={stat.label}
-                    className="rounded-[12px] p-4 space-y-1"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      border: '1px solid var(--border-subtle)',
-                    }}
-                  >
-                    <div className="type-display tabular-nums" style={{ color: 'var(--accent)' }}>
-                      {stat.value}
-                    </div>
-                    <div className="type-meta" style={{ color: 'var(--text-muted)' }}>
-                      {stat.label}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <p className="type-meta flex items-center gap-2" style={{ color: 'var(--text-muted)' }}>
-                <Sparkles size={14} style={{ color: 'var(--accent)' }} />
-                You showed up on {totals.activeDays} day{totals.activeDays === 1 ? '' : 's'} total. Resting never deletes them.
-              </p>
-            </div>
-          ) : null}
+          {showProgress ? <ConsistencyCalendar /> : null}
         </Card>
       </section>
       </SheetBody>

@@ -15,8 +15,21 @@ import { daysBetween, getLastNDays, toLocalDateKey } from '../lib/dates';
 import { containsMedicalAdvice, isMedicalQuery, sanitizeAssistantText } from '../lib/safety';
 import { assistBreakDown, assistOrganizeThoughts } from '../lib/aiClient';
 import { computeWaitingWindow, formatTime12h } from '../lib/waitingMode';
+import {
+  buildDayTimeline,
+  buildMonthGrid,
+  computeDayPresenceMap,
+} from '../lib/calendarTimeline';
 import { isAllowedAIBaseUrl } from '../lib/utils';
-import { DEFAULT_SETTINGS, type FocusSession, type Task, type Thought } from '../types';
+import {
+  DEFAULT_SETTINGS,
+  type ActivityDay,
+  type FocusSession,
+  type Routine,
+  type RoutineLog,
+  type Task,
+  type Thought,
+} from '../types';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -579,5 +592,201 @@ describe('waiting-mode time-window helper', () => {
     const now = new Date(2026, 4, 15, 14, 0, 0);
     expect(computeWaitingWindow('13:30', [], [], now)?.status).toBe('passed');
     expect(computeWaitingWindow('14:04', [], [], now)?.status).toBe('too_soon');
+  });
+});
+
+describe('Option C calendar timeline helpers', () => {
+  it('builds Monday-first month grids aligned to full 7-day weeks', () => {
+    // May 2026 starts on Friday -> 4 leading days (Mon-Thu), 31 in-month days, 0 trailing = 35 cells
+    const cells = buildMonthGrid(2026, 4);
+    expect(cells.length % 7).toBe(0);
+    expect(cells).toHaveLength(35);
+    const inMonth = cells.filter((c) => c.inMonth);
+    expect(inMonth).toHaveLength(31);
+    expect(inMonth[0].dateKey).toBe('2026-05-01');
+    expect(inMonth[30].dateKey).toBe('2026-05-31');
+    expect(cells[0].inMonth).toBe(false);
+    expect(cells[4].dateKey).toBe('2026-05-01');
+  });
+
+  it('computes calm presence levels, Essentials badges, and scheduled task indicators', () => {
+    const activityDays: ActivityDay[] = [
+      {
+        date: '2026-05-10',
+        tasksStarted: 1,
+        stepsCompleted: 0,
+        sessionsResumed: 0,
+        thoughtsCaptured: 0,
+        routinesTouched: 0,
+      },
+      {
+        date: '2026-05-11',
+        tasksStarted: 1,
+        stepsCompleted: 2,
+        sessionsResumed: 0,
+        thoughtsCaptured: 1,
+        routinesTouched: 0,
+      },
+      {
+        date: '2026-05-12',
+        tasksStarted: 2,
+        stepsCompleted: 3,
+        sessionsResumed: 1,
+        thoughtsCaptured: 1,
+        routinesTouched: 1,
+      },
+    ];
+    const routineLogs: RoutineLog[] = [
+      {
+        id: 'rl_1',
+        routineId: 'r_morning',
+        date: '2026-05-10',
+        mode: 'essential',
+        completedStepIds: ['s1'],
+        skipped: false,
+        updatedAt: '2026-05-10T09:00:00.000Z',
+      },
+    ];
+    const tasks: Task[] = [
+      {
+        id: 't_due',
+        title: 'Submit lab report',
+        category: 'study',
+        status: 'active',
+        effort: 'medium',
+        todaySlot: 'none',
+        dueDate: '2026-05-14',
+        estimatedMinutes: 30,
+        steps: [],
+        createdAt: '2026-05-10T09:00:00.000Z',
+        updatedAt: '2026-05-10T09:00:00.000Z',
+      },
+      {
+        id: 't_parked',
+        title: 'Old someday task',
+        category: 'other',
+        status: 'parked',
+        effort: 'light',
+        todaySlot: 'none',
+        dueDate: '2026-05-15',
+        estimatedMinutes: 10,
+        steps: [],
+        createdAt: '2026-05-10T09:00:00.000Z',
+        updatedAt: '2026-05-10T09:00:00.000Z',
+      },
+    ];
+
+    const map = computeDayPresenceMap({
+      activityDays,
+      routineLogs,
+      focusSessions: [],
+      tasks,
+      thoughts: [],
+    });
+
+    expect(map.get('2026-05-10')?.level).toBe(1);
+    expect(map.get('2026-05-10')?.usedEssentials).toBe(true);
+    expect(map.get('2026-05-11')?.level).toBe(2);
+    expect(map.get('2026-05-12')?.level).toBe(3);
+    expect(map.get('2026-05-14')?.hasScheduledItem).toBe(true);
+    expect(map.get('2026-05-15')?.hasScheduledItem).toBeUndefined();
+  });
+
+  it('merges Pebble wins and calendar-ready target-date tasks into a chronological Day Timeline', () => {
+    const routines: Routine[] = [
+      {
+        id: 'r_morning',
+        title: 'Morning Anchor',
+        anchor: 'morning',
+        anchorLabel: 'After waking',
+        steps: [
+          { id: 's1', text: 'Drink water', isEssential: true },
+          { id: 's2', text: 'Sunlight', isEssential: false },
+        ],
+        createdAt: '2026-05-01T08:00:00.000Z',
+      },
+    ];
+    const morningIso = new Date(2026, 4, 15, 8, 15).toISOString();
+    const focusIso = new Date(2026, 4, 15, 11, 30).toISOString();
+    const doneIso = new Date(2026, 4, 15, 14, 0).toISOString();
+    const thoughtIso = new Date(2026, 4, 15, 16, 45).toISOString();
+
+    const routineLogs: RoutineLog[] = [
+      {
+        id: 'rl_m',
+        routineId: 'r_morning',
+        date: '2026-05-15',
+        mode: 'essential',
+        completedStepIds: ['s1'],
+        skipped: false,
+        updatedAt: morningIso,
+      },
+    ];
+    const focusSessions: FocusSession[] = [
+      {
+        id: 'fs_1',
+        taskTitle: 'Draft project outline',
+        category: 'work',
+        mode: 'focus',
+        plannedMinutes: 25,
+        actualMinutes: 25,
+        startedAt: focusIso,
+        endedAt: focusIso,
+        outcome: 'completed',
+        confirmedForCalibration: true,
+        thoughtsParked: 0,
+      },
+    ];
+    const tasks: Task[] = [
+      {
+        id: 't_cal',
+        title: 'Dentist appointment',
+        category: 'errand',
+        status: 'active',
+        effort: 'light',
+        todaySlot: 'none',
+        dueDate: '2026-05-15',
+        estimatedMinutes: 45,
+        steps: [],
+        createdAt: morningIso,
+        updatedAt: morningIso,
+      },
+      {
+        id: 't_done',
+        title: 'Email advisor',
+        category: 'admin',
+        status: 'done',
+        effort: 'light',
+        todaySlot: 'none',
+        estimatedMinutes: 10,
+        steps: [],
+        createdAt: morningIso,
+        updatedAt: doneIso,
+        completedAt: doneIso,
+      },
+    ];
+    const thoughts: Thought[] = [
+      {
+        id: 'th_1',
+        text: 'Buy oat milk',
+        category: 'action',
+        status: 'inbox',
+        createdAt: thoughtIso,
+      },
+    ];
+
+    const timeline = buildDayTimeline('2026-05-15', {
+      routines,
+      routineLogs,
+      focusSessions,
+      tasks,
+      thoughts,
+    });
+
+    expect(timeline.some((i) => i.source === 'google' && i.title === 'Dentist appointment' && i.taskId === 't_cal')).toBe(true);
+    expect(timeline.some((i) => i.source === 'pebble' && i.title.includes('Morning Anchor (Essentials)'))).toBe(true);
+    expect(timeline.some((i) => i.source === 'pebble' && i.title.includes('25m Focus'))).toBe(true);
+    expect(timeline.some((i) => i.source === 'pebble' && i.title.includes('Finished — Email advisor'))).toBe(true);
+    expect(timeline.some((i) => i.tone === 'warm' && i.title.includes('1 thought parked safely'))).toBe(true);
   });
 });

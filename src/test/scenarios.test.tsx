@@ -175,7 +175,7 @@ describe('End-to-end user scenarios (A–E), friction-reduction redesign & ethic
     expect(await screen.findByRole('heading', { name: /^Routines$/i })).toBeInTheDocument();
 
     // Progress history starts collapsed to avoid scorecard clutter.
-    expect(screen.queryByRole('list', { name: /Presence over the last/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('grid', { name: /Monthly consistency calendar for/i })).not.toBeInTheDocument();
 
     // 1-tap Low-energy day sets all routines to Essentials mode.
     await user.click(screen.getByRole('button', { name: /Low-energy day/i }));
@@ -184,9 +184,12 @@ describe('End-to-end user scenarios (A–E), friction-reduction redesign & ethic
     await ensureMorningExpanded(user);
     expect(screen.getAllByText(/essentials/i).length).toBeGreaterThan(0);
 
-    // Expanding Quiet progress history reveals zero-streak presence dots.
+    // Expanding Quiet progress history reveals the Option C Pebble Dots calendar + Day Timeline.
     await user.click(screen.getByRole('button', { name: /Quiet progress history/i }));
-    expect(await screen.findByRole('list', { name: /Presence over the last 14 days/i })).toBeInTheDocument();
+    expect(await screen.findByRole('grid', { name: /Monthly consistency calendar for/i })).toBeInTheDocument();
+    expect(screen.getByText(/Day Timeline/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Google Cal$/i }));
+    expect(screen.getByRole('button', { name: /^Google Cal$/i })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('Settings: switches theme, shows non-medical disclaimer, and wipes all data on confirmation', async () => {
