@@ -9,7 +9,7 @@
 5. **Voice Dictation Depends on Browser Support**: The Web Speech API inside Quick Capture works reliably in Chromium browsers but is unavailable or limited in Firefox / strict privacy browsers (the button hides gracefully when unsupported).
 6. **Time Calibration Starts Uncalibrated (`n < 2`)**: Until a user logs and explicitly confirms at least 2 timed sessions, Pebble displays raw estimates with a transparent notice instead of guessing a multiplier.
 7. **Single-User Solo Pacing (No Live Video Body Doubling)**: Quiet Focus check-ins are non-social and do not replicate live peer presence for users who rely heavily on real human accountability.
-8. **Automated Browser Audit Scope**: Real headless Chrome CDP checked hydration, sample scenario loading, Today soft-cap overflow note, light `--warm` `#8c4f17` token, dark checkbox `accent-color`, cross-tab active Focus timer indicators (including `"Paused"` pill on `320×568`), `RoutinesView` and `TasksView` inline step editors at `375×812`, zero `/api/health` calls in `local` mode, console/log errors (`0`), and horizontal overflow across `320×568`, `375×812`, and `1280×800`. Manual screen-reader audits (NVDA/VoiceOver) and full multi-browser runs (Safari iOS, Firefox Android) remain unverified.
+8. **Automated Browser Audit Scope**: Real headless Chrome CDP checked hydration, sample scenario loading, Today soft-cap overflow note, light `--warm` `#8c4f17` token, dark checkbox `accent-color`, cross-tab active Focus timer indicators (including `"Paused"` pill on `320×568`), `RoutinesView` and `TasksView` inline wrapping `<textarea rows={1}>` step editors (including live `1440×900` → `390×844` resize reflow), dark-mode visual contrast across Today / Tasks / Focus / Routines / Settings at `1440×900` and `390×844`, zero `/api/health` calls in `local` mode, console/log/HTTP/ResizeObserver errors (`0`), and horizontal overflow across `320×568`, `375×812`, `390×844`, `1280×800`, and `1440×900`. Manual screen-reader audits (NVDA/VoiceOver) and full multi-browser runs (Safari iOS, Firefox Android) remain unverified.
 9. **Peer-Reviewed Sources Note**: Bibliographic metadata, DOIs, and PMIDs were verified directly against NCBI E-utilities (PubMed) and Crossref API (fixing an incorrect PMID for Barkley et al. 2001 from `11761285` to `11761287`); full paywalled PDFs were not manually audited line-by-line.
 10. **NPM Transitive Dev-Dependency Audit Warnings**: `npm install` reported 6 audit advisories in the dev/tooling dependency tree (not audited via breaking `--force` upgrades); production bundle ships only `react`, `react-dom`, `idb`, `lucide-react`, and `zod`.
 
@@ -19,7 +19,6 @@
 - Expanded keyboard command palette (`Ctrl+K`) for switching views, launching 2-min starters, and jumping straight to Today Anchor.
 - Printable single-card "Today Focus Sheet" (`@media print` stylesheet) for users who love analog desk paper alongside digital capture.
 - Custom routine templates library (e.g., Sunday Reset, Low-Energy Sick Day, Post-Meeting Transition).
-- Optional compact density toggle wired into Settings (field exists in `UserSettings` schema).
 
 ### v1.2 — PWA & Installable Experience
 - Service worker offline caching + Web App Manifest (`manifest.webmanifest`) so Pebble installs cleanly as a standalone mobile/desktop app with zero network dependency.

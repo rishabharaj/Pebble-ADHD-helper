@@ -31,3 +31,22 @@ export function clamp(val: number, min: number, max: number): number {
 export function safeTrim(input: string, maxLen = 500): string {
   return input.trim().slice(0, maxLen);
 }
+
+export function isAllowedAIBaseUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return Boolean(parsed.hostname);
+    if (parsed.protocol === 'http:') {
+      return (
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === '[::1]'
+      );
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}

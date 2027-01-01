@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import App from '../App';
 import { putRecord, saveSettings, wipeAllData } from '../lib/db';
 import { DEFAULT_SETTINGS, type Task } from '../types';
@@ -20,8 +20,8 @@ async function flushMicrotasks(ticks = 6) {
   }
 }
 
-describe('FocusView fake-timer completion, calibration safety & modal focus accessibility', () => {
-  it('defaults confirmCal to false when a 2-minute starter block finishes on a 30-minute task', async () => {
+describe('FocusView quiet mode, 1-tap start, wrap-up calibration & modal accessibility', () => {
+  it('launches a 2-minute starter directly in 1 tap (no modal gate) and skips calibration homework', async () => {
     const task: Task = {
       id: 'task_essay',
       title: 'Write philosophy paper',
@@ -40,25 +40,28 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     render(<App />);
     await screen.findByText(/Write philosophy paper/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /Just start \(2 min\)/i }));
-    const dialog = await screen.findByRole('dialog');
-
-    vi.useFakeTimers();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Just 2 minutes on this step/i }));
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    fireEvent.click(screen.getByRole('button', { name: /^Start 2 min$/i }));
     await flushMicrotasks();
+
+    // No modal gate; lands directly in Quiet running Focus Mode (controls hidden until Adjust).
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Focus & Time/i })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Choose task for focus session/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Time reality history/i)).not.toBeInTheDocument();
 
     await act(async () => {
       vi.advanceTimersByTime(121_000);
     });
     await flushMicrotasks();
 
-    expect(screen.getByText(/Nice pause — how did time compare\?/i)).toBeInTheDocument();
-    const calCheckbox = screen.getByLabelText(/Use this pair to gently calibrate/i) as HTMLInputElement;
-    expect(calCheckbox.checked).toBe(false);
-    expect(screen.getByText(/2-minute starter blocks are left out by default/i)).toBeInTheDocument();
+    // Starter blocks celebrate starting without asking calibration homework.
+    expect(screen.getByText(/You crossed the starting line/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Original guess \(min\)/i)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Keep going \(5m\)/i })).toBeInTheDocument();
   });
 
-  it('triggers quiet pacing check-in, completes a 10m focus block, and logs confirmed calibration', async () => {
+  it('supports 1-tap wrap-up calibration (Took longer) and reveals history only on request', async () => {
     const task: Task = {
       id: 'task_read',
       title: 'Read chapter 3 notes',
@@ -80,62 +83,42 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     render(<App />);
     await screen.findByText(/Read chapter 3 notes/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /Just start \(2 min\)/i }));
-    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(screen.getAllByRole('button', { name: /^Focus$/i })[0]);
+    const taskSelect = await screen.findByLabelText(/Choose task for focus session/i);
+    fireEvent.change(taskSelect, { target: { value: 'task_read' } });
 
-    vi.useFakeTimers();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Try a 10-minute gentle block/i }));
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    fireEvent.click(screen.getByRole('button', { name: /^10m$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
     await flushMicrotasks();
 
-    // Advance 5m01s -> check-in status card appears.
+    // 5m01s -> quiet check-in appears.
     await act(async () => {
       vi.advanceTimersByTime(301_000);
     });
     await flushMicrotasks();
     expect(screen.getByText(/Gentle check-in: still on this step/i)).toBeInTheDocument();
 
-    // Advance remaining 5m01s -> finish & calibration card appears with checkbox checked.
+    // 10m -> 1-tap wrap-up card appears.
     await act(async () => {
       vi.advanceTimersByTime(301_000);
     });
     await flushMicrotasks();
-
-    const calCheckbox = screen.getByLabelText(/Use this pair to gently calibrate/i) as HTMLInputElement;
-    expect(calCheckbox.checked).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /Save session/i }));
+    expect(screen.getByText(/Nice pause — how did that time feel\?/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Took longer/i }));
     await flushMicrotasks();
 
-    expect(screen.getByText(/10m vs 10m/i)).toBeInTheDocument();
-    expect(screen.getByText(/Recent sessions/i)).toBeInTheDocument();
+    // History starts collapsed; opening shows logged calibrated session.
+    fireEvent.click(screen.getByRole('button', { name: /Time reality history/i }));
     expect(screen.getByText(/study \(1 logged\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/15m vs 10m/i)).toBeInTheDocument();
   });
 
-  it('closes GettingStartedModal and QuickCaptureModal on Escape and restores trigger focus', async () => {
-    const task: Task = {
-      id: 'task_esc',
-      title: 'Sort mail',
-      category: 'admin',
-      status: 'active',
-      effort: 'light',
-      todaySlot: 'anchor',
-      estimatedMinutes: 5,
-      steps: [{ id: 's1', text: 'Open top envelope', done: false }],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-    await putRecord('tasks', task);
+  it('closes QuickCaptureModal on Escape and restores trigger focus', async () => {
     await saveSettings({ ...DEFAULT_SETTINGS, hasDismissedDemoHint: true });
 
     render(<App />);
-    const startBtn = await screen.findByRole('button', { name: /Just start \(2 min\)/i });
-    startBtn.focus();
-    fireEvent.click(startBtn);
-
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(document.activeElement).toBe(startBtn);
-
+    await screen.findByRole('heading', { level: 1 });
     const qcTrigger = screen.getAllByRole('button', { name: /Quick capture/i })[0];
     qcTrigger.focus();
     fireEvent.click(qcTrigger);
@@ -164,29 +147,27 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     render(<App />);
     await screen.findByText(/Outline thesis intro/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /Just start \(2 min\)/i }));
-    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(screen.getAllByRole('button', { name: /^Focus$/i })[0]);
+    const taskSelect = await screen.findByLabelText(/Choose task for focus session/i);
+    fireEvent.change(taskSelect, { target: { value: 'task_persist' } });
 
-    vi.useFakeTimers();
-    fireEvent.click(within(dialog).getByRole('button', { name: /Try a 10-minute gentle block/i }));
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    fireEvent.click(screen.getByRole('button', { name: /^10m$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
     await flushMicrotasks();
 
-    // Let 2 minutes pass on Focus.
     await act(async () => {
       vi.advanceTimersByTime(120_000);
     });
     await flushMicrotasks();
 
-    // Navigate away to Today and Routines; timer keeps ticking and indicator links back to Focus.
     fireEvent.click(screen.getAllByRole('button', { name: /^Today$/i })[0]);
     await flushMicrotasks();
 
-    const indicatorRunning = screen.getAllByRole('button', {
-      name: /Focus timer running, 8:00 remaining/i,
-    })[0];
-    expect(indicatorRunning).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('button', { name: /Focus timer running, 8:00 remaining/i })[0],
+    ).toBeInTheDocument();
 
-    // Let 3 more minutes pass while on Today.
     await act(async () => {
       vi.advanceTimersByTime(180_000);
     });
@@ -195,7 +176,6 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
       screen.getAllByRole('button', { name: /Focus timer running, 5:00 remaining/i })[0],
     ).toBeInTheDocument();
 
-    // Finish the timer while away on Today -> indicator transitions to finished state.
     await act(async () => {
       vi.advanceTimersByTime(301_000);
     });
@@ -207,10 +187,10 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     await flushMicrotasks();
 
     expect(screen.getByRole('heading', { name: /Focus & Time/i })).toBeInTheDocument();
-    expect(screen.getByText(/Nice pause — how did time compare\?/i)).toBeInTheDocument();
+    expect(screen.getByText(/Nice pause — how did that time feel\?/i)).toBeInTheDocument();
   });
 
-  it('supports custom 1-minute timers cleanly in the finish calibration card', async () => {
+  it('supports custom 1-minute timers cleanly via Adjust minutes', async () => {
     await saveSettings({ ...DEFAULT_SETTINGS, checkInMinutes: 0, hasDismissedDemoHint: true });
     render(<App />);
     await screen.findByRole('heading', { level: 1 });
@@ -220,13 +200,14 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     fireEvent.change(customInput, { target: { value: '1' } });
     fireEvent.click(screen.getByRole('button', { name: /^Set$/i }));
 
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
     fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
     await act(async () => {
       vi.advanceTimersByTime(61_000);
     });
     await flushMicrotasks();
 
+    fireEvent.click(screen.getByRole('button', { name: /Adjust minutes/i }));
     const guessInput = screen.getByLabelText(/Original guess \(min\)/i) as HTMLInputElement;
     expect(guessInput.min).toBe('1');
     expect(guessInput.value).toBe('1');
@@ -237,7 +218,6 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     render(<App />);
     await screen.findByRole('heading', { level: 1 });
 
-    // Start a running timer and switch to Settings.
     fireEvent.click(screen.getAllByRole('button', { name: /^Focus$/i })[0]);
     const startBtn = await screen.findByRole('button', { name: /Start timer/i });
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
@@ -251,7 +231,6 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     await flushMicrotasks();
     expect(screen.getAllByRole('button', { name: /Focus timer running, 9:00 remaining/i })[0]).toBeInTheDocument();
 
-    // Wipe all data -> running timer and indicator reset immediately.
     fireEvent.click(screen.getByRole('button', { name: /Delete all data/i }));
     fireEvent.click(screen.getByRole('button', { name: /Confirm wipe/i }));
     expect(await screen.findByText(/All local data deleted/i)).toBeInTheDocument();
@@ -259,7 +238,6 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
       expect(screen.queryByRole('button', { name: /Focus timer running/i })).not.toBeInTheDocument();
     });
 
-    // Start again, then load sample scenarios -> timer resets cleanly.
     fireEvent.click(screen.getAllByRole('button', { name: /^Focus$/i })[0]);
     fireEvent.click(await screen.findByRole('button', { name: /Start timer/i }));
     await act(async () => {
@@ -296,35 +274,35 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     render(<App />);
     await screen.findByText(/Temporary task/i);
 
-    fireEvent.click(screen.getByRole('button', { name: /Just start \(2 min\)/i }));
-    const dialog = await screen.findByRole('dialog');
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
-    fireEvent.click(within(dialog).getByRole('button', { name: /Just 2 minutes on this step/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Start 2 min$/i }));
     await screen.findByRole('heading', { name: /Focus & Time/i });
 
-    // Park 1 thought during session 1.
     const scratch = screen.getByLabelText(/Distraction scratchpad/i);
     fireEvent.change(scratch, { target: { value: 'Buy pens' } });
     fireEvent.click(screen.getByRole('button', { name: /^Park$/i }));
     expect(await screen.findByText(/1 parked this session/i)).toBeInTheDocument();
 
-    // Navigate to Tasks and delete the bound task while the timer is still running.
+    // Delete the bound task mid-session.
     fireEvent.click(screen.getAllByRole('button', { name: /^Tasks$/i })[0]);
+    const expandBtn = await screen.findByRole('button', { name: /Expand steps for Temporary task/i });
+    fireEvent.click(expandBtn);
     const deleteBtn = await screen.findByRole('button', { name: /Delete task "Temporary task"/i });
     fireEvent.click(deleteBtn);
     await flushMicrotasks(12);
 
-    // Timer is still alive and returning to Focus shows Freeform quiet session (no dangling taskId).
+    // Return to Focus -> reveal Adjust controls to inspect task selector (dangling ID cleared).
     const runningBtn = await screen.findAllByRole('button', { name: /Focus timer running/i });
     fireEvent.click(runningBtn[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /^Adjust$/i }));
     const select = (await screen.findByLabelText(/Choose task for focus session/i)) as HTMLSelectElement;
     expect(select.value).toBe('');
 
-    // Let session 1 finish, then restart directly with Start timer -> parked count resets to 0.
+    // Finish starter session, then restart -> parked count resets to 0.
     await act(async () => {
       vi.advanceTimersByTime(125_000);
     });
-    expect(await screen.findByText(/Nice pause — how did time compare\?/i)).toBeInTheDocument();
+    expect(await screen.findByText(/You crossed the starting line/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
     await flushMicrotasks();
     expect(screen.queryByText(/1 parked this session/i)).not.toBeInTheDocument();
@@ -342,5 +320,222 @@ describe('FocusView fake-timer completion, calibration safety & modal focus acce
     const healthCalls = fetchSpy.mock.calls.filter(([url]) => String(url).includes('/api/health'));
     expect(healthCalls).toHaveLength(0);
     fetchSpy.mockRestore();
+  });
+
+  it('dismisses resumed breadcrumb on 1-tap wrap-up, updates document.title, and supports in-flow breakdown & completion', async () => {
+    const db = await import('../lib/db');
+    const task: Task = {
+      id: 'task_stepless',
+      title: 'Draft project retrospective',
+      category: 'work',
+      status: 'active',
+      effort: 'medium',
+      todaySlot: 'anchor',
+      estimatedMinutes: 10,
+      steps: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await putRecord('tasks', task);
+    await putRecord('breadcrumbs', {
+      id: 'crumb_active',
+      taskId: 'task_stepless',
+      taskTitle: 'Draft project retrospective',
+      stepIndex: 0,
+      whereStopped: 'Stuck on blank page',
+      nextMicroStep: 'Write 1 headline',
+      pausedAt: new Date().toISOString(),
+      active: true,
+    });
+    await saveSettings({ ...DEFAULT_SETTINGS, checkInMinutes: 0, hasDismissedDemoHint: true });
+
+    render(<App />);
+    await screen.findByText(/Saved spot/i);
+
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    fireEvent.click(screen.getByRole('button', { name: /Resume in 1 tap/i }));
+    await flushMicrotasks();
+
+    // Document title reflects live countdown while running.
+    expect(document.title).toMatch(/\d+:\d{2} · Pebble/);
+
+    // Stepless task shows in-flow breakdown action right inside FocusView.
+    fireEvent.click(screen.getByRole('button', { name: /Stuck\? Break into tiny steps/i }));
+    await flushMicrotasks(12);
+    expect(screen.getByText(/1\/\d+/)).toBeInTheDocument();
+
+    // Advance timer to finish and tap "About right" -> breadcrumb dismissed & title restored.
+    await act(async () => {
+      vi.advanceTimersByTime(601_000);
+    });
+    await flushMicrotasks();
+    expect(document.title).toBe('Time’s up · Pebble');
+
+    fireEvent.click(screen.getByRole('button', { name: /About right/i }));
+    await flushMicrotasks(12);
+    expect(document.title).toBe('Pebble — One small step at a time');
+    const loaded = await db.loadAllData();
+    expect(loaded.breadcrumbs.find((b) => b.id === 'crumb_active')?.active).toBe(false);
+    expect(loaded.focusSessions).toHaveLength(1);
+    expect(screen.getByText(/10:00/)).toBeInTheDocument();
+  });
+
+  it('hides Pause & save spot on idle freeform Focus and offers Mark task done once all steps are checked', async () => {
+    const task: Task = {
+      id: 'task_one_step',
+      title: 'Send thank-you note',
+      category: 'admin',
+      status: 'active',
+      effort: 'light',
+      todaySlot: 'anchor',
+      estimatedMinutes: 5,
+      steps: [{ id: 'only_s1', text: 'Send quick reply', done: false }],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await putRecord('tasks', task);
+    await saveSettings({ ...DEFAULT_SETTINGS, checkInMinutes: 0, hasDismissedDemoHint: true });
+
+    render(<App />);
+    await screen.findByText(/Send thank-you note/i);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^Focus$/i })[0]);
+    expect(await screen.findByRole('heading', { name: /Focus & Time/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Pause & save spot/i })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Choose task for focus session/i), {
+      target: { value: 'task_one_step' },
+    });
+    expect(screen.getByRole('button', { name: /Pause & save spot/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/Complete step "Send quick reply"/i));
+    expect(await screen.findByRole('button', { name: /Mark task done/i })).toBeInTheDocument();
+  });
+
+  it('resets tick anchor when launching another task mid-run, clears crumb on manual switch, skips freeform calibration, and starts Keep going (5m) cleanly', async () => {
+    const db = await import('../lib/db');
+    const taskA: Task = {
+      id: 'task_a',
+      title: 'Long report',
+      category: 'work',
+      status: 'active',
+      effort: 'heavy',
+      todaySlot: 'anchor',
+      estimatedMinutes: 10,
+      steps: [{ id: 'sa1', text: 'Write intro', done: false }],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    const taskB: Task = {
+      id: 'task_b',
+      title: 'Quick email',
+      category: 'admin',
+      status: 'active',
+      effort: 'light',
+      todaySlot: 'light',
+      estimatedMinutes: 5,
+      steps: [{ id: 'sb1', text: 'Send reply', done: false }],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    };
+    await putRecord('tasks', taskA);
+    await putRecord('tasks', taskB);
+    await putRecord('breadcrumbs', {
+      id: 'crumb_a',
+      taskId: 'task_a',
+      taskTitle: 'Long report',
+      stepIndex: 0,
+      whereStopped: 'Step 1 of 1',
+      nextMicroStep: 'Write intro',
+      pausedAt: new Date().toISOString(),
+      active: true,
+    });
+    await saveSettings({ ...DEFAULT_SETTINGS, checkInMinutes: 0, hasDismissedDemoHint: true });
+
+    render(<App />);
+    await screen.findAllByText(/Long report/i);
+
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    // Resume taskA (10m running)
+    fireEvent.click(screen.getByRole('button', { name: /Resume in 1 tap/i }));
+    await flushMicrotasks();
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    await flushMicrotasks();
+    expect(screen.getByText('09:00')).toBeInTheDocument();
+
+    // Launch a brand-new 2m starter via QuickCapture while 10m timer is ALREADY running!
+    fireEvent.keyDown(window, { key: 'q' });
+    const qcBox = await screen.findByLabelText(/Capture thoughts or tasks/i);
+    fireEvent.change(qcBox, { target: { value: '- Water desk plant' } });
+    fireEvent.click(screen.getByRole('button', { name: /Start 2m now/i }));
+    await flushMicrotasks(12);
+
+    // Must NOT snap back to 08:59 of the old timer!
+    await act(async () => {
+      vi.advanceTimersByTime(10_000);
+    });
+    await flushMicrotasks();
+    expect(screen.getByText('01:50')).toBeInTheDocument();
+    expect(screen.queryByText('Write intro')).not.toBeInTheDocument();
+
+    // Park a thought during starter, let starter finish, then click Keep going (5m)
+    const scratch = screen.getByLabelText(/Distraction scratchpad/i);
+    fireEvent.change(scratch, { target: { value: 'Check mail later' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Park$/i }));
+    expect(await screen.findByText(/1 parked this session/i)).toBeInTheDocument();
+
+    await act(async () => {
+      vi.advanceTimersByTime(111_000);
+    });
+    await flushMicrotasks();
+    expect(screen.getByText(/You crossed the starting line/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Keep going \(5m\)/i }));
+    await flushMicrotasks();
+    expect(screen.queryByText(/1 parked this session/i)).not.toBeInTheDocument();
+    await act(async () => {
+      vi.advanceTimersByTime(301_000);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: /About right/i }));
+    await flushMicrotasks(12);
+
+    let loaded = await db.loadAllData();
+    const keepGoingSess = loaded.focusSessions[0];
+    expect(keepGoingSess.thoughtsParked).toBe(0);
+    expect(new Date(keepGoingSess.endedAt).getTime() - new Date(keepGoingSess.startedAt).getTime()).toBeGreaterThanOrEqual(300_000);
+
+    // Freeform quick outcome must NOT calibrate.
+    fireEvent.change(screen.getByLabelText(/Choose task for focus session/i), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: /^5m$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(301_000);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: /Took longer/i }));
+    await flushMicrotasks(12);
+    loaded = await db.loadAllData();
+    expect(loaded.focusSessions[0].confirmedForCalibration).toBe(false);
+
+    // Switching dropdown away from resumed taskA to taskB clears activeCrumbId so crumb_a stays active.
+    fireEvent.click(screen.getAllByRole('button', { name: /^Today$/i })[0]);
+    await flushMicrotasks();
+    fireEvent.click(await screen.findByRole('button', { name: /Resume in 1 tap/i }));
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: /^Adjust$/i }));
+    fireEvent.change(screen.getByLabelText(/Choose task for focus session/i), { target: { value: 'task_b' } });
+    fireEvent.click(screen.getByRole('button', { name: /^5m$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Start timer/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(301_000);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: /About right/i }));
+    await flushMicrotasks(12);
+    loaded = await db.loadAllData();
+    expect(loaded.breadcrumbs.find((b) => b.id === 'crumb_a')?.active).toBe(true);
   });
 });

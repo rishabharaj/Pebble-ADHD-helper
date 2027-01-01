@@ -1,7 +1,10 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { playGentleChime } from '../lib/audio';
+import { formatTimer } from '../lib/utils';
 import { usePebble } from './PebbleContext';
 import type { TaskCategory } from '../types';
+
+const DEFAULT_DOCUMENT_TITLE = 'Pebble — One small step at a time';
 
 export interface FocusTimerContextValue {
   selectedTaskId: string;
@@ -35,11 +38,15 @@ export interface FocusTimerContextValue {
   estMinInput: number;
   setEstMinInput: (val: number) => void;
 
+  sessionEpoch: number;
   selectDuration: (mins: number, nextMode: 'starter' | 'focus' | 'custom') => void;
+  startDuration: (mins: number, nextMode: 'starter' | 'focus' | 'custom') => void;
   toggleRun: () => void;
   pauseTimer: () => void;
   prepareWrapUp: () => void;
   saveSessionLog: () => Promise<void>;
+  completeQuickOutcome: (feeling: 'shorter' | 'right' | 'longer') => Promise<void>;
+  skipFinishCard: () => void;
   resetSessionAfterPause: () => void;
 }
 
@@ -75,6 +82,7 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const [showCheckIn, setShowCheckIn] = useState(false);
   const lastCheckInSecRef = useRef(0);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
 
   const [showFinishCard, setShowFinishCard] = useState(false);
   const [confirmCal, setConfirmCal] = useState(true);
@@ -120,8 +128,10 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     lastCheckInSecRef.current = 0;
   }, [timerResetKey]);
 
-  // Sync incoming launch request (e.g., from Today "Just start" or Resume Card).
-  useEffect(() => {
+  const tickAnchorRef = useRef<{ atMs: number; remaining: number; elapsed: number } | null>(null);
+
+  // Sync incoming launch request before paint so entering Focus never flashes stale state.
+  useLayoutEffect(() => {
     if (!focusLaunch) return;
     const nextSeconds = focusLaunch.plannedMinutes * 60;
     setSelectedTaskId(focusLaunch.taskId ?? '');
@@ -139,6 +149,8 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setShowCheckIn(false);
     lastCheckInSecRef.current = 0;
     setSessionStartedAt(new Date().toISOString());
+    tickAnchorRef.current = { atMs: Date.now(), remaining: nextSeconds, elapsed: 0 };
+    setSessionEpoch((e) => e + 1);
     setRunning(true);
     clearFocusLaunch();
   }, [clearFocusLaunch, focusLaunch]);
@@ -166,7 +178,6 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
   }, [activeCrumbId, breadcrumbs]);
 
   // Wall-clock accurate timer loop lives above view routing so tab switches never reset it.
-  const tickAnchorRef = useRef<{ atMs: number; remaining: number; elapsed: number } | null>(null);
   useEffect(() => {
     if (!running) {
       tickAnchorRef.current = null;
@@ -217,7 +228,7 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       }
     }, 250);
     return () => window.clearInterval(interval);
-  }, [running, settings.checkInMinutes, settings.soundEnabled]);
+  }, [running, sessionEpoch, settings.checkInMinutes, settings.soundEnabled]);
 
   const selectDuration = useCallback((mins: number, nextMode: 'starter' | 'focus' | 'custom') => {
     const safe = Math.max(1, Math.min(180, Math.round(mins)));
@@ -232,6 +243,25 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
     setShowFinishCard(false);
     setShowCheckIn(false);
     lastCheckInSecRef.current = 0;
+  }, []);
+
+  const startDuration = useCallback((mins: number, nextMode: 'starter' | 'focus' | 'custom') => {
+    const safe = Math.max(1, Math.min(180, Math.round(mins)));
+    const nextSeconds = safe * 60;
+    setDurationMinutes(safe);
+    setMode(nextMode);
+    setRemainingSeconds(nextSeconds);
+    remainingRef.current = nextSeconds;
+    setElapsedSeconds(0);
+    elapsedRef.current = 0;
+    setParkedInSession(0);
+    setSessionStartedAt(new Date().toISOString());
+    setShowFinishCard(false);
+    setShowCheckIn(false);
+    lastCheckInSecRef.current = 0;
+    tickAnchorRef.current = { atMs: Date.now(), remaining: nextSeconds, elapsed: 0 };
+    setSessionEpoch((e) => e + 1);
+    setRunning(true);
   }, []);
 
   const toggleRun = useCallback(() => {
@@ -335,6 +365,96 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
 
   const hasActiveSession = running || (elapsedSeconds > 0 && remainingSeconds > 0) || showFinishCard;
 
+  const completeQuickOutcome = useCallback(
+    async (feeling: 'shorter' | 'right' | 'longer') => {
+      const task = activeTasksRef.current.find((t) => t.id === selectedTaskIdRef.current);
+      const titleToSave = task?.title ?? (freeformLabel.trim() || 'Quiet focus');
+      const baseEst = Math.max(
+        1,
+        Math.round(estMinInput || task?.estimatedMinutes || durationMinutesRef.current),
+      );
+      const roundedElapsed = Math.max(1, Math.round(elapsedRef.current / 60));
+      const adjustedActual =
+        feeling === 'shorter'
+          ? roundedElapsed < baseEst
+            ? roundedElapsed
+            : Math.max(1, Math.round(baseEst * 0.75))
+          : feeling === 'longer'
+            ? Math.max(baseEst + 5, Math.round(baseEst * 1.4), roundedElapsed)
+            : baseEst;
+      const shouldCalibrate = Boolean(task) && modeRef.current !== 'starter';
+
+      await logFocusSession({
+        taskId: task?.id,
+        taskTitle: titleToSave,
+        category: task?.category ?? 'other',
+        mode: modeRef.current,
+        plannedMinutes: durationMinutesRef.current,
+        estimatedMinutes: baseEst,
+        actualMinutes: adjustedActual,
+        confirmedForCalibration: shouldCalibrate,
+        outcome: 'completed',
+        thoughtsParked: parkedInSession,
+        startedAt: sessionStartedAt ?? new Date().toISOString(),
+        endedAt: new Date().toISOString(),
+      });
+      if (activeCrumbId) {
+        await dismissBreadcrumb(activeCrumbId);
+        setActiveCrumbId(undefined);
+      }
+      setShowFinishCard(false);
+      setElapsedSeconds(0);
+      elapsedRef.current = 0;
+      const resetSec = durationMinutesRef.current * 60;
+      setRemainingSeconds(resetSec);
+      remainingRef.current = resetSec;
+      setSessionStartedAt(null);
+      setParkedInSession(0);
+      lastCheckInSecRef.current = 0;
+      notify(
+        shouldCalibrate
+          ? `Saved (~${adjustedActual}m) — future guesses will gently adapt.`
+          : 'Session saved cleanly.',
+      );
+    },
+    [activeCrumbId, dismissBreadcrumb, estMinInput, freeformLabel, logFocusSession, notify, parkedInSession, sessionStartedAt],
+  );
+
+  const skipFinishCard = useCallback(() => {
+    setShowFinishCard(false);
+    setElapsedSeconds(0);
+    elapsedRef.current = 0;
+    const resetSec = durationMinutesRef.current * 60;
+    setRemainingSeconds(resetSec);
+    remainingRef.current = resetSec;
+    setSessionStartedAt(null);
+    setParkedInSession(0);
+    lastCheckInSecRef.current = 0;
+  }, []);
+
+  // Keep browser tab title quietly informative while a timer is active or finished.
+  const lastTitleRef = useRef<string>('');
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const nextTitle = running
+      ? `${formatTimer(remainingSeconds)} · Pebble`
+      : showFinishCard
+        ? 'Time’s up · Pebble'
+        : DEFAULT_DOCUMENT_TITLE;
+    if (nextTitle !== lastTitleRef.current) {
+      lastTitleRef.current = nextTitle;
+      document.title = nextTitle;
+    }
+  }, [running, remainingSeconds, showFinishCard]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.title = DEFAULT_DOCUMENT_TITLE;
+      }
+    };
+  }, []);
+
   const value = useMemo<FocusTimerContextValue>(
     () => ({
       selectedTaskId,
@@ -364,11 +484,15 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       setActualMinInput,
       estMinInput,
       setEstMinInput,
+      sessionEpoch,
       selectDuration,
+      startDuration,
       toggleRun,
       pauseTimer,
       prepareWrapUp,
       saveSessionLog,
+      completeQuickOutcome,
+      skipFinishCard,
       resetSessionAfterPause,
     }),
     [
@@ -391,11 +515,15 @@ export const FocusTimerProvider: React.FC<{ children: React.ReactNode }> = ({ ch
       confirmCal,
       actualMinInput,
       estMinInput,
+      sessionEpoch,
       selectDuration,
+      startDuration,
       toggleRun,
       pauseTimer,
       prepareWrapUp,
       saveSessionLog,
+      completeQuickOutcome,
+      skipFinishCard,
       resetSessionAfterPause,
     ],
   );

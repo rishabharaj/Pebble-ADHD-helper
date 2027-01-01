@@ -1,17 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Download,
+  Monitor,
+  Moon,
   RefreshCw,
   ShieldCheck,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { usePebble } from '../context/PebbleContext';
 import { checkProxyHealth } from '../lib/aiClient';
 import { NON_MEDICAL_DISCLAIMER } from '../lib/safety';
-import type { AIMode, ThemeMode } from '../types';
-import { Badge, Button, Card } from '../components/ui/Primitives';
+import { isAllowedAIBaseUrl } from '../lib/utils';
+import type { AIMode, ThemeMode, UserSettings } from '../types';
+import { Badge, Button, Card, PageCanopy, SheetBody } from '../components/ui/Primitives';
+
+type AIFieldKey = 'aiBaseUrl' | 'aiModel' | 'aiApiKey';
+
+const THEME_OPTIONS: Array<{ value: ThemeMode; label: string; icon: React.FC<{ size?: number }> }> = [
+  { value: 'system', label: 'system', icon: Monitor },
+  { value: 'light', label: 'light', icon: Sun },
+  { value: 'dark', label: 'dark', icon: Moon },
+];
 
 export const SettingsView: React.FC = () => {
   const {
@@ -33,6 +45,81 @@ export const SettingsView: React.FC = () => {
     model?: string;
   }>({ checked: false, available: false, configured: false });
   const [importError, setImportError] = useState<string | null>(null);
+  const [aiDrafts, setAiDrafts] = useState<Partial<Pick<UserSettings, AIFieldKey>>>({});
+  const aiDraftsRef = useRef<Partial<Pick<UserSettings, AIFieldKey>>>({});
+  const aiDraftTimerRef = useRef<number | null>(null);
+  const settingsRef = useRef(settings);
+  const updateSettingsRef = useRef(updateSettings);
+
+  useEffect(() => {
+    settingsRef.current = settings;
+    updateSettingsRef.current = updateSettings;
+  }, [settings, updateSettings]);
+
+  const clearAiDrafts = () => {
+    if (aiDraftTimerRef.current !== null) {
+      window.clearTimeout(aiDraftTimerRef.current);
+      aiDraftTimerRef.current = null;
+    }
+    aiDraftsRef.current = {};
+    setAiDrafts({});
+  };
+
+  const flushAiDrafts = () => {
+    if (aiDraftTimerRef.current !== null) {
+      window.clearTimeout(aiDraftTimerRef.current);
+      aiDraftTimerRef.current = null;
+    }
+    const pending = aiDraftsRef.current;
+    const keys = Object.keys(pending) as AIFieldKey[];
+    if (keys.length === 0) return;
+    aiDraftsRef.current = {};
+    const patch: Partial<Pick<UserSettings, AIFieldKey>> = {};
+    for (const key of keys) {
+      const value = pending[key];
+      if (value !== undefined && value !== settingsRef.current[key]) {
+        patch[key] = value;
+      }
+    }
+    setAiDrafts({});
+    if (Object.keys(patch).length > 0) {
+      void updateSettingsRef.current(patch);
+    }
+  };
+
+  const handleAiFieldChange = (key: AIFieldKey, value: string) => {
+    aiDraftsRef.current = { ...aiDraftsRef.current, [key]: value };
+    setAiDrafts((prev) => ({ ...prev, [key]: value }));
+    if (aiDraftTimerRef.current !== null) {
+      window.clearTimeout(aiDraftTimerRef.current);
+    }
+    aiDraftTimerRef.current = window.setTimeout(() => {
+      flushAiDrafts();
+    }, 300);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (aiDraftTimerRef.current !== null) {
+        window.clearTimeout(aiDraftTimerRef.current);
+        aiDraftTimerRef.current = null;
+      }
+      const pending = aiDraftsRef.current;
+      const keys = Object.keys(pending) as AIFieldKey[];
+      if (keys.length === 0) return;
+      aiDraftsRef.current = {};
+      const patch: Partial<Pick<UserSettings, AIFieldKey>> = {};
+      for (const key of keys) {
+        const value = pending[key];
+        if (value !== undefined && value !== settingsRef.current[key]) {
+          patch[key] = value;
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        void updateSettingsRef.current(patch);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (settings.aiMode !== 'proxy') return undefined;
@@ -46,6 +133,7 @@ export const SettingsView: React.FC = () => {
   }, [settings.aiMode]);
 
   const handleExport = async () => {
+    flushAiDrafts();
     const json = await exportJsonString();
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -67,10 +155,20 @@ export const SettingsView: React.FC = () => {
       e.target.value = '';
       return;
     }
+    if (aiDraftTimerRef.current !== null) {
+      window.clearTimeout(aiDraftTimerRef.current);
+      aiDraftTimerRef.current = null;
+    }
     try {
       const text = await file.text();
       await importJsonString(text);
+      clearAiDrafts();
     } catch (err) {
+      if (Object.keys(aiDraftsRef.current).length > 0 && aiDraftTimerRef.current === null) {
+        aiDraftTimerRef.current = window.setTimeout(() => {
+          flushAiDrafts();
+        }, 300);
+      }
       setImportError(
         err instanceof Error ? `Could not import file: ${err.message}` : 'Invalid backup JSON file.',
       );
@@ -93,43 +191,44 @@ export const SettingsView: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight">Settings &amp; Privacy</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--text-muted)' }}>
-          Tune sensory comfort, inspect how data stays local, and control optional AI transparently.
-        </p>
-      </div>
-
-      {/* Appearance & Sensory Comfort */}
-      <Card className="space-y-4">
-        <h2 className="text-base font-semibold">Appearance &amp; accessibility</h2>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium">Theme</p>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Muted low-glare palettes designed to stay calm in light or dark rooms.
+      <PageCanopy
+        title="Settings & Privacy"
+        subtitle="Tune sensory comfort, inspect how data stays local, and control optional AI transparently."
+      >
+        <div className="pebble-glass p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <p className="type-body font-semibold">Theme</p>
+            <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+              Unified frosted glass in both Light Dawn and Dark Obsidian modes.
             </p>
           </div>
-          <div className="inline-flex rounded-xl p-1" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            {(['system', 'light', 'dark'] as ThemeMode[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => void updateSettings({ theme: t })}
-                className="rounded-lg px-3 py-1.5 text-xs font-medium capitalize cursor-pointer"
-                style={{
-                  backgroundColor: settings.theme === t ? 'var(--surface)' : 'transparent',
-                  color: settings.theme === t ? 'var(--accent)' : 'var(--text-muted)',
-                }}
-              >
-                {t}
-              </button>
-            ))}
+          <div className="pebble-segment self-start sm:self-center">
+            {THEME_OPTIONS.map((t) => {
+              const Icon = t.icon;
+              const active = settings.theme === t.value;
+              return (
+                <button
+                  key={t.value}
+                  type="button"
+                  data-active={active}
+                  onClick={() => void updateSettings({ theme: t.value })}
+                  className="pebble-segment-item type-meta inline-flex items-center gap-1 px-3 capitalize cursor-pointer"
+                >
+                  <Icon size={14} />
+                  {t.label}
+                </button>
+              );
+            })}
           </div>
         </div>
+      </PageCanopy>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t">
+      <SheetBody>
+      {/* Appearance & Accessibility */}
+      <Card className="space-y-6">
+        <h2 className="type-heading">Appearance &amp; accessibility</h2>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {[
             {
               key: 'reducedMotion' as const,
@@ -156,53 +255,85 @@ export const SettingsView: React.FC = () => {
               title: 'Show digits inside timer',
               desc: 'Turn off for a spatial disappearing arc only.',
             },
-          ].map((item) => (
-            <label
-              key={item.key}
-              className="flex items-start gap-3 rounded-xl p-3 cursor-pointer"
-              style={{ backgroundColor: 'var(--bg-subtle)' }}
-            >
-              <input
-                type="checkbox"
-                checked={settings[item.key]}
-                onChange={(e) => void updateSettings({ [item.key]: e.target.checked })}
-                className="mt-1 w-4 h-4 accent-[var(--accent)]"
-              />
-              <div>
-                <p className="text-sm font-medium">{item.title}</p>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {item.desc}
-                </p>
-              </div>
-            </label>
-          ))}
+          ].map((item) => {
+            const checked = settings[item.key];
+            return (
+              <label
+                key={item.key}
+                className="flex items-start gap-3 rounded-[12px] p-4 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                  border: `1px solid ${checked ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(e) => void updateSettings({ [item.key]: e.target.checked })}
+                  className="pebble-checkbox mt-0.5"
+                />
+                <div className="space-y-1">
+                  <p className="type-body font-semibold leading-snug">{item.title}</p>
+                  <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                    {item.desc}
+                  </p>
+                </div>
+              </label>
+            );
+          })}
+          <label
+            className="flex items-start gap-3 rounded-[12px] p-4 cursor-pointer transition-colors"
+            style={{
+              backgroundColor: settings.density === 'compact' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+              border: `1px solid ${settings.density === 'compact' ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={settings.density === 'compact'}
+              onChange={(e) =>
+                void updateSettings({ density: e.target.checked ? 'compact' : 'spacious' })
+              }
+              className="pebble-checkbox mt-0.5"
+            />
+            <div className="space-y-1">
+              <p className="type-body font-semibold leading-snug">Compact spacing</p>
+              <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                Tightens card padding when you want more on one screen.
+              </p>
+            </div>
+          </label>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t">
-          <label className="text-xs space-y-1.5 block">
-            <span className="font-medium">Max Today picks: {settings.maxTodayPicks}</span>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 pt-4 border-t pebble-divider">
+          <label className="type-meta space-y-2 block">
+            <span className="font-semibold flex items-center justify-between">
+              <span>Max Today picks</span>
+              <span className="tabular-nums" style={{ color: 'var(--accent)' }}>
+                {settings.maxTodayPicks}
+              </span>
+            </span>
             <input
               type="range"
               min={1}
               max={5}
               value={settings.maxTodayPicks}
               onChange={(e) => void updateSettings({ maxTodayPicks: Number(e.target.value) })}
-              className="w-full accent-[var(--accent)]"
+              className="pebble-range"
             />
             <span className="block" style={{ color: 'var(--text-muted)' }}>
               Default is 3 (1 anchor + 2 light) to avoid decision fatigue.
             </span>
           </label>
 
-          <label className="text-xs space-y-1.5 block">
-            <span className="font-medium">
+          <label className="type-meta space-y-2 block">
+            <span className="font-semibold block">
               Quiet Focus check-in: {settings.checkInMinutes === 0 ? 'Off' : `every ${settings.checkInMinutes}m`}
             </span>
             <select
               value={settings.checkInMinutes}
               onChange={(e) => void updateSettings({ checkInMinutes: Number(e.target.value) })}
-              className="w-full rounded-xl px-3 py-2 text-sm"
-              style={{ backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border-strong)' }}
+              className="pebble-input w-full px-3 py-2"
             >
               <option value={0}>Off (silent timer only)</option>
               <option value={5}>Every 5 minutes</option>
@@ -221,15 +352,17 @@ export const SettingsView: React.FC = () => {
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles size={18} style={{ color: 'var(--accent)' }} />
-            <h2 className="text-base font-semibold">AI assistant &amp; transparency</h2>
+            <span className="pebble-medallion pebble-medallion-sage" style={{ width: 32, height: 32 }} aria-hidden="true">
+              <Sparkles size={16} strokeWidth={1.85} />
+            </span>
+            <h2 className="type-heading">AI assistant &amp; transparency</h2>
           </div>
           <Badge tone={settings.aiMode === 'local' ? 'accent' : 'warm'}>
             {settings.aiMode === 'local' ? '100% offline' : settings.aiMode === 'proxy' ? 'Server proxy' : 'Custom BYO key'}
           </Badge>
         </div>
 
-        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+        <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
           By default, Pebble runs a deterministic <strong>Local Smart Engine</strong> entirely in your browser — zero cost, zero network calls, zero data leaves your device. If you opt into a remote AI provider, text is sent <em>only</em> when you explicitly click Break down, Simplify, Sort, or Guess time, and outputs are always previewed and screened to exclude medical advice.
         </p>
 
@@ -243,41 +376,72 @@ export const SettingsView: React.FC = () => {
             {
               value: 'proxy' as AIMode,
               title: 'Local Server Proxy (/api/ai/assist)',
-              desc: 'Keeps API keys in server `.env` (run `npm run dev:server`).',
+              desc: (
+                <>
+                  Keeps API keys in server{' '}
+                  <code
+                    className="px-1 py-0.5 rounded-[4px]"
+                    style={{ backgroundColor: 'var(--surface)', border: '1px solid var(--border)' }}
+                  >
+                    .env
+                  </code>{' '}
+                  (run{' '}
+                  <code
+                    className="px-1 py-0.5 rounded-[4px]"
+                    style={{ backgroundColor: 'var(--surface)', border: '1px solid var(--border)' }}
+                  >
+                    npm run dev:server
+                  </code>
+                  ).
+                </>
+              ),
             },
             {
               value: 'byo' as AIMode,
               title: 'Bring Your Own OpenAI-compatible Endpoint',
               desc: 'Stores API key only in your browser IndexedDB (never sent to Pebble servers).',
             },
-          ].map((opt) => (
-            <label
-              key={opt.value}
-              className="flex items-start gap-3 rounded-xl p-3 cursor-pointer"
-              style={{
-                backgroundColor: settings.aiMode === opt.value ? 'var(--accent-soft)' : 'var(--bg-subtle)',
-              }}
-            >
-              <input
-                type="radio"
-                name="aiMode"
-                checked={settings.aiMode === opt.value}
-                onChange={() => void updateSettings({ aiMode: opt.value })}
-                className="mt-1 accent-[var(--accent)]"
-              />
-              <div>
-                <p className="text-sm font-medium">{opt.title}</p>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {opt.desc}
-                </p>
-              </div>
-            </label>
-          ))}
+          ].map((opt) => {
+            const active = settings.aiMode === opt.value;
+            return (
+              <label
+                key={opt.value}
+                className="flex items-start gap-3 rounded-[12px] p-4 cursor-pointer transition-colors"
+                style={{
+                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                  border: `1px solid ${active ? 'var(--accent-border)' : 'var(--border-subtle)'}`,
+                }}
+              >
+                <input
+                  type="radio"
+                  name="aiMode"
+                  checked={active}
+                  onChange={() => {
+                    flushAiDrafts();
+                    void updateSettings({ aiMode: opt.value });
+                  }}
+                  className="pebble-radio mt-0.5"
+                />
+                <div className="space-y-1">
+                  <p className="type-body font-semibold leading-snug">{opt.title}</p>
+                  <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+                    {opt.desc}
+                  </p>
+                </div>
+              </label>
+            );
+          })}
         </div>
 
         {settings.aiMode === 'proxy' ? (
-          <div className="rounded-xl p-3 flex flex-wrap items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-subtle)' }}>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+          <div
+            className="rounded-[12px] p-4 flex flex-wrap items-center justify-between gap-2"
+            style={{
+              backgroundColor: 'var(--bg-subtle)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
               {proxyStatus.checked
                 ? proxyStatus.configured
                   ? `Proxy online · Model: ${proxyStatus.model ?? 'configured'}`
@@ -287,58 +451,72 @@ export const SettingsView: React.FC = () => {
                 : 'Checking proxy status...'}
             </p>
             <Button variant="secondary" size="sm" onClick={() => void handleCheckProxy()}>
-              <RefreshCw size={13} />
+              <RefreshCw size={14} />
               Check proxy
             </Button>
           </div>
         ) : null}
 
         {settings.aiMode === 'byo' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-            <label className="text-xs space-y-1">
-              <span style={{ color: 'var(--text-muted)' }}>Base URL (HTTPS or localhost)</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+            <label className="type-meta space-y-1">
+              <span className="block font-medium" style={{ color: 'var(--text-muted)' }}>
+                Base URL (HTTPS or localhost)
+              </span>
               <input
                 type="url"
-                value={settings.aiBaseUrl}
-                onChange={(e) => void updateSettings({ aiBaseUrl: e.target.value })}
+                value={aiDrafts.aiBaseUrl ?? settings.aiBaseUrl}
+                onChange={(e) => handleAiFieldChange('aiBaseUrl', e.target.value)}
+                onBlur={flushAiDrafts}
                 placeholder="https://api.openai.com/v1"
-                className="w-full rounded-xl px-3 py-2 text-sm"
-                style={{ backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border-strong)' }}
+                className="pebble-input w-full px-3 py-2"
               />
+              {(aiDrafts.aiBaseUrl ?? settings.aiBaseUrl).trim() &&
+              !isAllowedAIBaseUrl(aiDrafts.aiBaseUrl ?? settings.aiBaseUrl) ? (
+                <span className="block" style={{ color: 'var(--warm)' }}>
+                  Must use HTTPS (or http://localhost / 127.0.0.1) — otherwise Pebble falls back offline.
+                </span>
+              ) : null}
             </label>
-            <label className="text-xs space-y-1">
-              <span style={{ color: 'var(--text-muted)' }}>Model name</span>
+            <label className="type-meta space-y-1">
+              <span className="block font-medium" style={{ color: 'var(--text-muted)' }}>
+                Model name
+              </span>
               <input
                 type="text"
-                value={settings.aiModel}
-                onChange={(e) => void updateSettings({ aiModel: e.target.value })}
+                value={aiDrafts.aiModel ?? settings.aiModel}
+                onChange={(e) => handleAiFieldChange('aiModel', e.target.value)}
+                onBlur={flushAiDrafts}
                 placeholder="gpt-4o-mini"
-                className="w-full rounded-xl px-3 py-2 text-sm"
-                style={{ backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border-strong)' }}
+                className="pebble-input w-full px-3 py-2"
               />
             </label>
-            <label className="text-xs space-y-1 sm:col-span-2">
-              <span style={{ color: 'var(--text-muted)' }}>API key (stored locally only, omitted from backups)</span>
+            <label className="type-meta space-y-1 sm:col-span-2">
+              <span className="block font-medium" style={{ color: 'var(--text-muted)' }}>
+                API key (stored locally only, omitted from backups)
+              </span>
               <input
                 type="password"
-                value={settings.aiApiKey}
-                onChange={(e) => void updateSettings({ aiApiKey: e.target.value })}
+                value={aiDrafts.aiApiKey ?? settings.aiApiKey}
+                onChange={(e) => handleAiFieldChange('aiApiKey', e.target.value)}
+                onBlur={flushAiDrafts}
                 placeholder="sk-..."
                 autoComplete="off"
-                className="w-full rounded-xl px-3 py-2 text-sm"
-                style={{ backgroundColor: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border-strong)' }}
+                className="pebble-input w-full px-3 py-2"
               />
             </label>
           </div>
         ) : null}
       </Card>
 
-      {/* Data Ownership & Demo Scenarios */}
+      {/* Data Ownership */}
       <Card className="space-y-4">
-        <h2 className="text-base font-semibold">Your data &amp; controls</h2>
-        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Everything lives in your browser’s local IndexedDB database. Zero accounts, zero analytics cookies, zero external telemetry.
-        </p>
+        <div className="space-y-1">
+          <h2 className="type-heading">Your data &amp; controls</h2>
+          <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+            Everything lives in your browser’s local IndexedDB database. Zero accounts, zero analytics cookies, zero external telemetry.
+          </p>
+        </div>
 
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" size="sm" onClick={() => void handleExport()}>
@@ -356,22 +534,37 @@ export const SettingsView: React.FC = () => {
             onChange={(e) => void handleImportFile(e)}
             className="hidden"
           />
-          <Button variant="warm" size="sm" onClick={() => void loadSampleScenarios()}>
+          <Button
+            variant="warm"
+            size="sm"
+            onClick={() => {
+              flushAiDrafts();
+              void loadSampleScenarios();
+            }}
+          >
             <Sparkles size={14} />
             Load sample scenarios (A–E)
           </Button>
         </div>
 
         {importError ? (
-          <p className="text-xs" style={{ color: 'var(--danger)' }}>
+          <p className="type-meta font-semibold" style={{ color: 'var(--danger)' }}>
             {importError}
           </p>
         ) : null}
 
-        <div className="pt-3 border-t flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-sm font-medium">Delete all local data</p>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+        <div
+          className="rounded-[12px] p-4 flex flex-wrap items-center justify-between gap-4"
+          style={{
+            backgroundColor: 'var(--danger-soft)',
+            border: '1px solid var(--danger-border)',
+          }}
+        >
+          <div className="space-y-1">
+            <p className="type-body font-semibold" style={{ color: 'var(--danger)' }}>
+              Delete all local data
+            </p>
+            <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
               Permanently wipes tasks, thoughts, breadcrumbs, focus logs, and custom settings from this device.
             </p>
           </div>
@@ -386,8 +579,11 @@ export const SettingsView: React.FC = () => {
                 variant="danger"
                 size="sm"
                 onClick={() => {
+                  clearAiDrafts();
                   void deleteAllUserData();
                   setConfirmDelete(false);
+                  setImportError(null);
+                  setProxyStatus({ checked: false, available: false, configured: false });
                 }}
               >
                 Confirm wipe
@@ -400,16 +596,19 @@ export const SettingsView: React.FC = () => {
         </div>
       </Card>
 
-      {/* Non-Medical Notice */}
-      <Card subtle className="flex items-start gap-3">
-        <ShieldCheck size={20} className="shrink-0 mt-0.5" style={{ color: 'var(--accent)' }} />
+      {/* Non-Medical Commitment */}
+      <Card tone="accent" className="flex items-start gap-4">
+        <span className="pebble-medallion" style={{ backgroundColor: 'var(--surface)', color: 'var(--accent)', border: '1px solid var(--accent-border)' }} aria-hidden="true">
+          <ShieldCheck size={18} strokeWidth={1.85} />
+        </span>
         <div className="space-y-1">
-          <h2 className="text-sm font-semibold">Non-medical &amp; ethics commitment</h2>
-          <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+          <h2 className="type-body font-semibold">Non-medical &amp; ethics commitment</h2>
+          <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
             {NON_MEDICAL_DISCLAIMER}
           </p>
         </div>
       </Card>
+      </SheetBody>
     </div>
   );
 };

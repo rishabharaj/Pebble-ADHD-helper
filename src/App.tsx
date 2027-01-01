@@ -16,8 +16,8 @@ const ActiveRoute: React.FC = () => {
 
   if (!loaded) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+      <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4">
+        <p className="type-body" style={{ color: 'var(--text-muted)' }}>
           Opening your calm workspace...
         </p>
       </div>
@@ -26,9 +26,9 @@ const ActiveRoute: React.FC = () => {
 
   if (loadError) {
     return (
-      <div className="max-w-md mx-auto mt-16 pebble-surface rounded-2xl p-6 space-y-2">
-        <h1 className="text-lg font-semibold">Local storage unavailable</h1>
-        <p className="text-sm" style={{ color: 'var(--text-muted)' }}>
+      <div className="max-w-md mx-auto mt-16 pebble-surface p-6 space-y-2">
+        <h1 className="type-heading">Local storage unavailable</h1>
+        <p className="type-body" style={{ color: 'var(--text-muted)' }}>
           {loadError}. Try exiting strict private-browsing storage restrictions or reloading.
         </p>
       </div>

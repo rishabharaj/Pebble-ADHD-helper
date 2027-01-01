@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, X } from 'lucide-react';
+import { Mic, MicOff, Sparkles, X } from 'lucide-react';
 import { usePebble } from '../context/PebbleContext';
 import { MAX_BRAIN_DUMP_ITEMS, splitBrainDumpDetailed } from '../lib/localAssistant';
 import { useDialogFocus } from '../lib/useDialogFocus';
-import { Button } from './ui/Primitives';
+import { Badge, Button } from './ui/Primitives';
 
 interface SpeechRecInstance {
   continuous: boolean;
@@ -26,7 +26,13 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecInstance) | null {
 }
 
 export const QuickCaptureModal: React.FC = () => {
-  const { quickCaptureOpen, setQuickCaptureOpen, captureThoughts, notify } = usePebble();
+  const {
+    quickCaptureOpen,
+    setQuickCaptureOpen,
+    captureThoughts,
+    quickStartFromThought,
+    notify,
+  } = usePebble();
   const [text, setText] = useState('');
   const [listening, setListening] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -58,6 +64,14 @@ export const QuickCaptureModal: React.FC = () => {
     await captureThoughts(text);
     setText('');
     setQuickCaptureOpen(false);
+  };
+
+  const handleStartNow = async () => {
+    if (!text.trim()) return;
+    const cleaned = dumpPreview.items[0] ?? text;
+    setText('');
+    setQuickCaptureOpen(false);
+    await quickStartFromThought(cleaned);
   };
 
   const toggleVoice = () => {
@@ -96,8 +110,8 @@ export const QuickCaptureModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-      style={{ backgroundColor: 'rgba(15, 20, 18, 0.48)' }}
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 backdrop-blur-[6px]"
+      style={{ backgroundColor: 'var(--overlay)' }}
       role="dialog"
       aria-modal="true"
       aria-labelledby="qc-title"
@@ -107,29 +121,35 @@ export const QuickCaptureModal: React.FC = () => {
     >
       <div
         ref={dialogRef}
-        className="w-full sm:max-w-lg rounded-t-3xl sm:rounded-2xl p-5 sm:p-6 shadow-xl"
-        style={{ backgroundColor: 'var(--surface)', border: '1px solid var(--border)' }}
+        className="pebble-modal-enter pebble-modal-glass w-full sm:max-w-lg rounded-t-[24px] sm:rounded-[24px] p-6"
+        style={{
+          paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+        }}
       >
-        <div className="flex items-center justify-between mb-3">
-          <div>
-            <h2 id="qc-title" className="text-lg font-semibold">
-              Quick capture
-            </h2>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Just unload it — no tags or dates needed. Paste multiple lines to split automatically.
-            </p>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Close quick capture"
-            onClick={() => setQuickCaptureOpen(false)}
-          >
-            <X size={18} />
-          </Button>
+        <div className="sm:hidden flex justify-center -mt-2 mb-4" aria-hidden="true">
+          <div className="w-10 h-1 rounded-full" style={{ backgroundColor: 'var(--border-strong)' }} />
         </div>
 
-        <form onSubmit={handleSave} className="space-y-3">
+        <div className="flex items-start justify-between gap-4 mb-4">
+          <div className="space-y-1">
+            <h2 id="qc-title" className="type-heading">
+              Quick capture
+            </h2>
+            <p className="type-meta" style={{ color: 'var(--text-muted)' }}>
+              Unload it without tags or dates. Paste multiple lines to split automatically.
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label="Close quick capture"
+            onClick={() => setQuickCaptureOpen(false)}
+            className="pebble-icon-btn w-10 h-10 flex items-center justify-center shrink-0 cursor-pointer -mr-2 -mt-2"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <form onSubmit={handleSave} className="space-y-4">
           <textarea
             ref={textareaRef}
             value={text}
@@ -140,18 +160,13 @@ export const QuickCaptureModal: React.FC = () => {
               }
             }}
             rows={4}
-            placeholder={"Buy oat milk\nEmail advisor about registration\nIdea: move desk near window..."}
+            placeholder={"Buy oat milk\nEmail advisor about registration\nIdea: move desk near window"}
             aria-label="Capture thoughts or tasks"
-            className="w-full rounded-xl p-3 text-sm resize-none"
-            style={{
-              backgroundColor: 'var(--bg)',
-              color: 'var(--text)',
-              border: '1px solid var(--border-strong)',
-            }}
+            className="pebble-input w-full p-4 resize-none"
           />
 
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-center gap-2 min-w-0">
               {speechSupported ? (
                 <Button
                   variant={listening ? 'warm' : 'ghost'}
@@ -160,19 +175,34 @@ export const QuickCaptureModal: React.FC = () => {
                   aria-label={listening ? 'Stop voice capture' : 'Start voice capture'}
                 >
                   {listening ? <MicOff size={16} /> : <Mic size={16} />}
-                  {listening ? 'Listening...' : 'Voice'}
+                  {listening ? 'Listening' : 'Voice'}
                 </Button>
               ) : null}
-              <span className="text-xs" style={{ color: dumpPreview.truncated ? 'var(--warm)' : 'var(--text-muted)' }}>
-                {dumpPreview.truncated
-                  ? `First ${MAX_BRAIN_DUMP_ITEMS} of ${dumpPreview.totalCount} lines will be saved per batch`
-                  : previewCount > 1
-                    ? `Will split into ${previewCount} thoughts`
-                    : 'Ctrl/Cmd + Enter to save'}
-              </span>
+              {dumpPreview.truncated ? (
+                <Badge tone="warm">
+                  First {MAX_BRAIN_DUMP_ITEMS} of {dumpPreview.totalCount} per batch
+                </Badge>
+              ) : previewCount > 1 ? (
+                <Badge tone="accent">Splits into {previewCount} thoughts</Badge>
+              ) : (
+                <span className="hidden sm:inline type-meta" style={{ color: 'var(--text-muted)' }}>
+                  Ctrl/Cmd + Enter to save
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {previewCount === 1 ? (
+                <Button
+                  type="button"
+                  variant="warm"
+                  size="sm"
+                  onClick={() => void handleStartNow()}
+                >
+                  <Sparkles size={14} />
+                  Start 2m now
+                </Button>
+              ) : null}
               <Button variant="ghost" size="sm" onClick={() => setQuickCaptureOpen(false)}>
                 Cancel
               </Button>

@@ -28,7 +28,7 @@ import {
   wipeAllData,
 } from '../lib/db';
 import { daysBetween, toLocalDateKey } from '../lib/dates';
-import { inferCategory, splitBrainDump } from '../lib/localAssistant';
+import { breakDownTaskLocal, estimateTaskMinutesLocal, inferCategory, splitBrainDump } from '../lib/localAssistant';
 import { buildScenarioSampleData, createDefaultRoutines } from '../lib/sampleData';
 import { uid } from '../lib/utils';
 
@@ -46,6 +46,10 @@ export interface ActiveFocusLaunch {
 export interface ToastNotice {
   id: string;
   message: string;
+  action?: {
+    label: string;
+    onAction: () => void;
+  };
 }
 
 interface AddTaskInput {
@@ -85,14 +89,17 @@ interface PebbleContextValue {
   activityDays: ActivityDay[];
   settings: UserSettings;
   daysSinceLastActive: number;
+  dismissWelcomeBack: () => void;
   toasts: ToastNotice[];
   dismissToast: (id: string) => void;
-  notify: (message: string) => void;
+  notify: (message: string, action?: ToastNotice['action']) => void;
 
   // Thoughts
   captureThoughts: (rawText: string) => Promise<number>;
+  quickStartFromThought: (rawText: string) => Promise<Task | null>;
   updateThought: (id: string, patch: Partial<Thought>) => Promise<void>;
   applyThoughtCategories: (updates: Array<{ id: string; category: ThoughtCategory }>) => Promise<void>;
+  archiveStaleThoughts: (olderThanDays?: number) => Promise<number>;
   deleteThought: (id: string) => Promise<void>;
   promoteThoughtToTask: (
     thought: Thought,
@@ -105,6 +112,7 @@ interface PebbleContextValue {
   deleteTask: (id: string) => Promise<void>;
   setTaskTodaySlot: (id: string, slot: TodaySlot) => Promise<void>;
   applyDailyPlanSelection: (anchorId: string | undefined, lightIds: string[]) => Promise<void>;
+  freshStartToday: () => Promise<{ tuckedTasks: number; tuckedSpots: number }>;
   toggleTaskStep: (taskId: string, stepId: string) => Promise<void>;
   replaceTaskSteps: (taskId: string, steps: TaskStep[]) => Promise<void>;
   markTaskDone: (id: string) => Promise<void>;
@@ -112,6 +120,7 @@ interface PebbleContextValue {
 
   // Breadcrumbs (Task Recovery)
   saveBreadcrumb: (input: Omit<Breadcrumb, 'id' | 'pausedAt' | 'active'>) => Promise<Breadcrumb>;
+  updateBreadcrumb: (id: string, patch: Partial<Pick<Breadcrumb, 'whereStopped' | 'nextMicroStep' | 'contextNote'>>) => Promise<void>;
   dismissBreadcrumb: (id: string) => Promise<void>;
   resumeBreadcrumb: (crumb: Breadcrumb) => Promise<void>;
 
@@ -124,6 +133,7 @@ interface PebbleContextValue {
   deleteRoutine: (id: string) => Promise<void>;
   toggleRoutineStep: (routineId: string, stepId: string, mode: 'full' | 'essential') => Promise<void>;
   setRoutineMode: (routineId: string, mode: 'full' | 'essential') => Promise<void>;
+  setAllRoutinesMode: (mode: 'full' | 'essential') => Promise<void>;
   skipRoutineToday: (routineId: string, skipped: boolean) => Promise<void>;
   restartRoutineToday: (routineId: string) => Promise<void>;
 
@@ -206,13 +216,19 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const clearAllToasts = useCallback(() => {
+    toastTimersRef.current.forEach((id) => window.clearTimeout(id));
+    toastTimersRef.current.clear();
+    setToasts([]);
+  }, []);
+
   const notify = useCallback(
-    (message: string) => {
+    (message: string, action?: ToastNotice['action']) => {
       const id = uid('toast');
-      setToasts((prev) => [...prev.slice(-2), { id, message }]);
+      setToasts((prev) => [...prev.slice(-2), { id, message, action }]);
       const timer = window.setTimeout(() => {
         dismissToast(id);
-      }, 3600);
+      }, action ? 6000 : 3600);
       toastTimersRef.current.set(id, timer);
     },
     [dismissToast],
@@ -282,6 +298,16 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     root.setAttribute('data-reduced-motion', String(settings.reducedMotion));
     root.setAttribute('data-reading-font', String(settings.readingFont));
     root.setAttribute('data-high-contrast', String(settings.highContrast));
+    root.setAttribute('data-density', settings.density);
+    try {
+      if (settings.theme === 'system') {
+        window.localStorage.removeItem('pebble-theme-hint');
+      } else {
+        window.localStorage.setItem('pebble-theme-hint', settings.theme);
+      }
+    } catch {
+      // Ignore storage restrictions in private browsing.
+    }
 
     if (settings.theme === 'system' && typeof window.matchMedia === 'function') {
       const mq = window.matchMedia('(prefers-color-scheme: dark)');
@@ -289,7 +315,7 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       return () => mq.removeEventListener('change', applyTheme);
     }
     return undefined;
-  }, [settings.theme, settings.reducedMotion, settings.readingFont, settings.highContrast]);
+  }, [settings.theme, settings.reducedMotion, settings.readingFont, settings.highContrast, settings.density]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -336,12 +362,21 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (settingsRef.current.lastActiveDate !== todayKey) {
         const nextSettings = { ...settingsRef.current, lastActiveDate: todayKey };
         syncSettings(nextSettings);
-        setDaysSinceLastActive(0);
         await saveSettings(nextSettings);
       }
     },
     [syncActivityDays, syncSettings],
   );
+
+  const dismissWelcomeBack = useCallback(() => {
+    setDaysSinceLastActive(0);
+    const todayKey = toLocalDateKey();
+    if (settingsRef.current.lastActiveDate !== todayKey) {
+      const nextSettings = { ...settingsRef.current, lastActiveDate: todayKey };
+      syncSettings(nextSettings);
+      void saveSettings(nextSettings);
+    }
+  }, [syncSettings]);
 
   const captureThoughts = useCallback(
     async (rawText: string): Promise<number> => {
@@ -393,12 +428,47 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [syncThoughts],
   );
 
+  const archiveStaleThoughts = useCallback(
+    async (olderThanDays = 14): Promise<number> => {
+      const todayKey = toLocalDateKey();
+      const changed: Thought[] = [];
+      const next = thoughtsRef.current.map((t) => {
+        if (t.status !== 'inbox') return t;
+        const ageDays = daysBetween(toLocalDateKey(new Date(t.createdAt)), todayKey);
+        if (olderThanDays > 0 && ageDays < olderThanDays) return t;
+        const archived: Thought = { ...t, status: 'archived' };
+        changed.push(archived);
+        return archived;
+      });
+      if (changed.length === 0) return 0;
+      syncThoughts(next);
+      await Promise.all(changed.map((t) => putRecord('thoughts', t)));
+      notify(`Tucked ${changed.length} thought${changed.length === 1 ? '' : 's'} into Archived — nothing deleted.`);
+      return changed.length;
+    },
+    [notify, syncThoughts],
+  );
+
   const deleteThought = useCallback(
     async (id: string) => {
+      const existing = thoughtsRef.current.find((t) => t.id === id);
+      const index = thoughtsRef.current.findIndex((t) => t.id === id);
       syncThoughts(thoughtsRef.current.filter((t) => t.id !== id));
       await deleteRecord('thoughts', id);
+      if (existing) {
+        notify('Thought removed.', {
+          label: 'Undo',
+          onAction: () => {
+            if (thoughtsRef.current.some((t) => t.id === existing.id)) return;
+            const restored = [...thoughtsRef.current];
+            restored.splice(Math.min(Math.max(0, index), restored.length), 0, existing);
+            syncThoughts(restored);
+            void putRecord('thoughts', existing);
+          },
+        });
+      }
     },
-    [syncThoughts],
+    [notify, syncThoughts],
   );
 
   const addTask = useCallback(
@@ -480,13 +550,43 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteTask = useCallback(
     async (id: string) => {
+      const existing = tasksRef.current.find((t) => t.id === id);
+      const index = tasksRef.current.findIndex((t) => t.id === id);
       const matchingCrumbs = breadcrumbsRef.current.filter((b) => b.taskId === id);
       syncTasks(tasksRef.current.filter((t) => t.id !== id));
       syncBreadcrumbs(breadcrumbsRef.current.filter((b) => b.taskId !== id));
       await deleteRecord('tasks', id);
       await Promise.all(matchingCrumbs.map((b) => deleteRecord('breadcrumbs', b.id)));
+      if (existing) {
+        notify('Task deleted.', {
+          label: 'Undo',
+          onAction: () => {
+            if (!tasksRef.current.some((t) => t.id === existing.id)) {
+              const hasOtherAnchor =
+                existing.todaySlot === 'anchor' &&
+                tasksRef.current.some((t) => t.status === 'active' && t.todaySlot === 'anchor');
+              const restoredTask: Task = hasOtherAnchor
+                ? { ...existing, todaySlot: 'light' }
+                : existing;
+              const restored = [...tasksRef.current];
+              restored.splice(Math.min(Math.max(0, index), restored.length), 0, restoredTask);
+              syncTasks(restored);
+              void putRecord('tasks', restoredTask);
+            }
+            if (matchingCrumbs.length > 0) {
+              const missingCrumbs = matchingCrumbs.filter(
+                (mc) => !breadcrumbsRef.current.some((b) => b.id === mc.id),
+              );
+              if (missingCrumbs.length > 0) {
+                syncBreadcrumbs([...missingCrumbs, ...breadcrumbsRef.current]);
+                void Promise.all(missingCrumbs.map((mc) => putRecord('breadcrumbs', mc)));
+              }
+            }
+          },
+        });
+      }
     },
-    [syncBreadcrumbs, syncTasks],
+    [notify, syncBreadcrumbs, syncTasks],
   );
 
   const setTaskTodaySlot = useCallback(
@@ -540,6 +640,43 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [syncTasks],
   );
+
+  const freshStartToday = useCallback(async () => {
+    const now = new Date().toISOString();
+    const changedTasks: Task[] = [];
+    const nextTasks = tasksRef.current.map((t) => {
+      if (t.status === 'active' && t.todaySlot !== 'none') {
+        const updated: Task = { ...t, todaySlot: 'none', updatedAt: now };
+        changedTasks.push(updated);
+        return updated;
+      }
+      return t;
+    });
+    const changedCrumbs: Breadcrumb[] = [];
+    const nextCrumbs = breadcrumbsRef.current.map((b) => {
+      if (!b.active) return b;
+      const cleared: Breadcrumb = { ...b, active: false };
+      changedCrumbs.push(cleared);
+      return cleared;
+    });
+
+    if (changedTasks.length > 0) syncTasks(nextTasks);
+    if (changedCrumbs.length > 0) syncBreadcrumbs(nextCrumbs);
+    await Promise.all([
+      ...changedTasks.map((t) => putRecord('tasks', t)),
+      ...changedCrumbs.map((b) => putRecord('breadcrumbs', b)),
+    ]);
+
+    const todayKey = toLocalDateKey();
+    setDaysSinceLastActive(0);
+    if (settingsRef.current.lastActiveDate !== todayKey) {
+      const nextSettings = { ...settingsRef.current, lastActiveDate: todayKey };
+      syncSettings(nextSettings);
+      await saveSettings(nextSettings);
+    }
+    notify('Fresh slate ready — old picks are tucked safely in Tasks.');
+    return { tuckedTasks: changedTasks.length, tuckedSpots: changedCrumbs.length };
+  }, [notify, syncBreadcrumbs, syncSettings, syncTasks]);
 
   const toggleTaskStep = useCallback(
     async (taskId: string, stepId: string) => {
@@ -596,10 +733,45 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         );
         await Promise.all(cleared.map((c) => putRecord('breadcrumbs', c)));
       }
+      const doneDateKey = toLocalDateKey();
       await bumpActivity('stepsCompleted', 1);
-      notify('Checked off. Nice one.');
+      notify('Checked off. Nice one.', {
+        label: 'Undo',
+        onAction: () => {
+          const current = tasksRef.current.find((t) => t.id === target.id);
+          if (!current || current.status !== 'done') return;
+          const hasOtherAnchor =
+            target.todaySlot === 'anchor' &&
+            tasksRef.current.some(
+              (t) => t.status === 'active' && t.id !== target.id && t.todaySlot === 'anchor',
+            );
+          const restoredTask: Task = hasOtherAnchor
+            ? { ...target, todaySlot: 'light' }
+            : target;
+          syncTasks(tasksRef.current.map((t) => (t.id === target.id ? restoredTask : t)));
+          void putRecord('tasks', restoredTask);
+          if (activeCrumbs.length > 0) {
+            const restoreIds = new Set(activeCrumbs.map((c) => c.id));
+            syncBreadcrumbs(
+              breadcrumbsRef.current.map((b) => (restoreIds.has(b.id) ? { ...b, active: true } : b)),
+            );
+            void Promise.all(activeCrumbs.map((c) => putRecord('breadcrumbs', { ...c, active: true })));
+          }
+          const dayEntry = activityDaysRef.current.find((d) => d.date === doneDateKey);
+          if (dayEntry && dayEntry.stepsCompleted > 0) {
+            const decremented: ActivityDay = {
+              ...dayEntry,
+              stepsCompleted: Math.max(0, dayEntry.stepsCompleted - 1),
+            };
+            syncActivityDays(
+              activityDaysRef.current.map((d) => (d.date === doneDateKey ? decremented : d)),
+            );
+            void putRecord('activity_days', decremented);
+          }
+        },
+      });
     },
-    [bumpActivity, notify, syncBreadcrumbs, syncTasks],
+    [bumpActivity, notify, syncActivityDays, syncBreadcrumbs, syncTasks],
   );
 
   const reopenTask = useCallback(
@@ -632,6 +804,21 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       ]);
       notify('Spot saved cleanly — resume anytime.');
       return crumb;
+    },
+    [notify, syncBreadcrumbs],
+  );
+
+  const updateBreadcrumb = useCallback(
+    async (
+      id: string,
+      patch: Partial<Pick<Breadcrumb, 'whereStopped' | 'nextMicroStep' | 'contextNote'>>,
+    ) => {
+      const existing = breadcrumbsRef.current.find((b) => b.id === id);
+      if (!existing) return;
+      const updated: Breadcrumb = { ...existing, ...patch };
+      syncBreadcrumbs(breadcrumbsRef.current.map((b) => (b.id === id ? updated : b)));
+      await putRecord('breadcrumbs', updated);
+      notify('Note saved to this spot.');
     },
     [notify, syncBreadcrumbs],
   );
@@ -684,6 +871,24 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setView('focus');
     },
     [bumpActivity, updateTask],
+  );
+
+  const quickStartFromThought = useCallback(
+    async (rawText: string): Promise<Task | null> => {
+      const cleaned = rawText.trim();
+      if (!cleaned) return null;
+      const steps = breakDownTaskLocal(cleaned, 3);
+      const estimatedMinutes = estimateTaskMinutesLocal(cleaned).minutes;
+      const task = await addTask({
+        title: cleaned,
+        todaySlot: 'light',
+        estimatedMinutes,
+        steps,
+      });
+      startFocusForTask(task, { minutes: 2, mode: 'starter', stepIndex: 0 });
+      return task;
+    },
+    [addTask, startFocusForTask],
   );
 
   const startQuickTimer = useCallback(
@@ -759,13 +964,37 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const deleteRoutine = useCallback(
     async (id: string) => {
+      const existing = routinesRef.current.find((r) => r.id === id);
+      const index = routinesRef.current.findIndex((r) => r.id === id);
       const matchingLogs = routineLogsRef.current.filter((l) => l.routineId === id);
       syncRoutines(routinesRef.current.filter((r) => r.id !== id));
       syncRoutineLogs(routineLogsRef.current.filter((l) => l.routineId !== id));
       await deleteRecord('routines', id);
       await Promise.all(matchingLogs.map((l) => deleteRecord('routine_logs', l.id)));
+      if (existing) {
+        notify('Routine removed.', {
+          label: 'Undo',
+          onAction: () => {
+            if (!routinesRef.current.some((r) => r.id === existing.id)) {
+              const restored = [...routinesRef.current];
+              restored.splice(Math.min(Math.max(0, index), restored.length), 0, existing);
+              syncRoutines(restored);
+              void putRecord('routines', existing);
+            }
+            if (matchingLogs.length > 0) {
+              const missingLogs = matchingLogs.filter(
+                (ml) => !routineLogsRef.current.some((l) => l.id === ml.id),
+              );
+              if (missingLogs.length > 0) {
+                syncRoutineLogs([...routineLogsRef.current, ...missingLogs]);
+                void Promise.all(missingLogs.map((ml) => putRecord('routine_logs', ml)));
+              }
+            }
+          },
+        });
+      }
     },
-    [syncRoutineLogs, syncRoutines],
+    [notify, syncRoutineLogs, syncRoutines],
   );
 
   const upsertRoutineLog = useCallback(
@@ -814,6 +1043,18 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await upsertRoutineLog(routineId, (existing) => ({ ...existing, mode }));
     },
     [upsertRoutineLog],
+  );
+
+  const setAllRoutinesMode = useCallback(
+    async (mode: 'full' | 'essential') => {
+      await Promise.all(
+        routinesRef.current.map((routine) =>
+          upsertRoutineLog(routine.id, (existing) => ({ ...existing, mode })),
+        ),
+      );
+      notify(mode === 'essential' ? 'All routines set to Essentials.' : 'All routines set to Full.');
+    },
+    [notify, upsertRoutineLog],
   );
 
   const skipRoutineToday = useCallback(
@@ -880,8 +1121,9 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDaysSinceLastActive(Math.max(0, daysBetween(sample.lastActiveDate, toLocalDateKey())));
     setFocusLaunch(null);
     setTimerResetKey((k) => k + 1);
+    clearAllToasts();
     notify('Loaded sample scenarios (A–E). You can clear them anytime in Settings.');
-  }, [notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts]);
+  }, [clearAllToasts, notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts]);
 
   const exportJsonString = useCallback(async () => {
     const bundle = await exportAllData();
@@ -904,13 +1146,19 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setDaysSinceLastActive(prevActive ? Math.max(0, daysBetween(prevActive, toLocalDateKey())) : 0);
       setFocusLaunch(null);
       setTimerResetKey((k) => k + 1);
+      clearAllToasts();
       notify('Data imported cleanly.');
     },
-    [notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts],
+    [clearAllToasts, notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts],
   );
 
   const deleteAllUserData = useCallback(async () => {
     await wipeAllData();
+    try {
+      window.localStorage.removeItem('pebble-theme-hint');
+    } catch {
+      // Ignore storage restrictions.
+    }
     const defaults = createDefaultRoutines();
     await Promise.all(defaults.map((r) => putRecord('routines', r)));
     const freshSettings: UserSettings = { ...DEFAULT_SETTINGS, lastActiveDate: toLocalDateKey() };
@@ -926,8 +1174,9 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setDaysSinceLastActive(0);
     setFocusLaunch(null);
     setTimerResetKey((k) => k + 1);
+    clearAllToasts();
     notify('All local data deleted.');
-  }, [notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts]);
+  }, [clearAllToasts, notify, syncActivityDays, syncBreadcrumbs, syncRoutineLogs, syncRoutines, syncSettings, syncTasks, syncThoughts]);
 
   const value = useMemo<PebbleContextValue>(
     () => ({
@@ -951,12 +1200,15 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activityDays,
       settings,
       daysSinceLastActive,
+      dismissWelcomeBack,
       toasts,
       dismissToast,
       notify,
       captureThoughts,
+      quickStartFromThought,
       updateThought,
       applyThoughtCategories,
+      archiveStaleThoughts,
       deleteThought,
       promoteThoughtToTask,
       addTask,
@@ -964,11 +1216,13 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deleteTask,
       setTaskTodaySlot,
       applyDailyPlanSelection,
+      freshStartToday,
       toggleTaskStep,
       replaceTaskSteps,
       markTaskDone,
       reopenTask,
       saveBreadcrumb,
+      updateBreadcrumb,
       dismissBreadcrumb,
       resumeBreadcrumb,
       logFocusSession,
@@ -977,6 +1231,7 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deleteRoutine,
       toggleRoutineStep,
       setRoutineMode,
+      setAllRoutinesMode,
       skipRoutineToday,
       restartRoutineToday,
       updateSettings,
@@ -1005,12 +1260,15 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       activityDays,
       settings,
       daysSinceLastActive,
+      dismissWelcomeBack,
       toasts,
       dismissToast,
       notify,
       captureThoughts,
+      quickStartFromThought,
       updateThought,
       applyThoughtCategories,
+      archiveStaleThoughts,
       deleteThought,
       promoteThoughtToTask,
       addTask,
@@ -1018,11 +1276,13 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deleteTask,
       setTaskTodaySlot,
       applyDailyPlanSelection,
+      freshStartToday,
       toggleTaskStep,
       replaceTaskSteps,
       markTaskDone,
       reopenTask,
       saveBreadcrumb,
+      updateBreadcrumb,
       dismissBreadcrumb,
       resumeBreadcrumb,
       logFocusSession,
@@ -1031,6 +1291,7 @@ export const PebbleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       deleteRoutine,
       toggleRoutineStep,
       setRoutineMode,
+      setAllRoutinesMode,
       skipRoutineToday,
       restartRoutineToday,
       updateSettings,

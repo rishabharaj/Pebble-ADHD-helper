@@ -7,8 +7,8 @@
 | **1. Server Syntax** | `node --check server/index.mjs` | **PASS** (exit 0) |
 | **2. Type Check** | `npm run typecheck` (`tsc --noEmit`) | **PASS** (exit 0, strict mode) |
 | **3. Lint Check** | `npm run lint` (`eslint .`) | **PASS** (exit 0, 0 errors, 0 warnings) |
-| **4. Automated Tests** | `npm test` (`vitest run`) | **PASS** — 5 files, **57/57 tests passed** (`14.69s`) |
-| **5. Production Build** | `npm run build` (`tsc --noEmit && vite build`) | **PASS** — `dist/` built cleanly (`3.53s`): HTML `1.08 kB` (gzip `0.62 kB`), CSS `24.07 kB` (gzip `5.67 kB`), JS `454.03 kB` (gzip `131.61 kB`) |
+| **4. Automated Tests** | `npm test` (`vitest run`) | **PASS** — 5 files, **75/75 tests passed**, **0 `act(...)` warnings** (Node v26 emits `ExperimentalWarning: localStorage is not available` in jsdom workers) |
+| **5. Production Build** | `npm run build` (`tsc --noEmit && vite build`) | **PASS** — `dist/` built cleanly (`4.92s`): HTML `1.45 kB` (gzip `0.75 kB`), CSS `24.63 kB` (gzip `5.80 kB`), JS `480.17 kB` (gzip `137.84 kB`) |
 
 ## 2. Live Runtime Checks
 
@@ -31,20 +31,32 @@ Served production `dist/` via `vite preview --host 127.0.0.1 --port 4174 --stric
   - Narrow `320×568` mobile header with wider `"Paused"` timer pill stays single-row with clean gaps (`brandRight: 95px`, `pillLeft: 111px`, `pillRight: 178px`, `capLeft: 184px`, `setRight: 308px`, `headerHeight: 59px`, `headerOverflow: false`).
   - Dark-mode `checkbox` `accent-color` = `rgb(116, 176, 155)`, `overflow320: false`, `healthReqs: []` (zero `/api/health` requests in `local` mode), `errors: []`.
 - **Console / log error check**: Final pass reported `"errors": []` (0 exceptions, 0 console errors, 0 HTTP errors).
-- **Bugs caught & fixed during visual checks**:
+- **Bugs caught & fixed during visual checks (v1.0 pass)**:
   1. Initial dark-mode paint briefly transitioned from light `:root` to dark → fixed via synchronous inline `prefers-color-scheme: dark` bootstrap script in `index.html`.
-  2. Mobile bottom nav `9+` badge overlapped the top-right corner of the `Capture` icon → fixed by anchoring the badge to the icon wrapper (`-top-1.5 -right-2.5`).
-  3. Mobile (`375×812`) `RoutinesView` and `TasksView` inline step editors truncated step text (in `TasksView`, down to `143px`!) → fixed both views to stack full-width text above right-aligned controls on narrow viewports (`flex-col sm:flex-row`).
+  2. Mobile bottom nav `9+` badge overlapped the top-right corner of the `Capture` icon → fixed by anchoring the badge to the icon wrapper (later removed entirely in the `docs/08` friction-reduction redesign).
+  3. Mobile (`375×812`) `RoutinesView` and `TasksView` inline step editors truncated step text (in `TasksView`, down to `143px`!) → initially stacked full-width rows (`flex-col sm:flex-row`), and upgraded in the final polish round to wrapping `AutoResizeTextarea` (`<textarea rows={1}>`).
   4. Initial CDP pass caught `404` on `/favicon.ico` and `500` on `/api/health` when opening Settings in `local` mode without the proxy running → fixed via inline SVG favicon in `index.html` and gating auto `checkProxyHealth()` in `SettingsView.tsx` to `settings.aiMode === 'proxy'`.
 
-## 3. Automated Test Coverage Breakdown (`57/57`)
+### Final Polish Headless Chrome CDP Check (Dark Mode `1440×900` & `390×844` + Review Pass)
+Served fresh production `dist/` via `vite preview` with real headless Chrome CDP and visually inspected screenshots across desktop and mobile dark mode (temp profile/script/screenshots removed after inspection):
+- **Console / runtime / HTTP / ResizeObserver errors**: `errors: []`.
+- **Theme tokens verified live**: dark (`--bg: #151817`, `--text: #eceeeb`, `--text-muted: #a6b2ab`, `--accent: #74b09b`, `--accent-soft: #21322c`, `--border-strong: #45514b`) and light (`--bg: #f6f4ef`, `--text: #1f2421`, `--warm: #8c4f17`, `--accent: #356756`).
+- **Desktop `1440×900` & Mobile `390×844` dark mode overflow**: `false` on Today, Tasks, Focus, Routines, and Settings (desktop `scrollWidth: 1425–1440`; mobile `scrollWidth: 390`).
+- **Wrapping `AutoResizeTextarea` (`TasksView` & `RoutinesView`)**:
+  - Live `data-reading-font="true"` + `data-density="compact"` + `data-high-contrast="true"` toggle on `390×844` caught and fixed clipping (`clientH: 58 → 77`, `scrollH: 77`) for both a 118-char step and a 98-char unbroken URL.
+  - `RoutinesView` Edit mode on `390×844`: 111-char step (`clientW: 300`, `clientH: 58`, `scrollH: 58`) and 91-char unbroken URL (`clientW: 300`, `clientH: 58`, `scrollH: 58`) wrapped with zero clipping.
+  - Mid-string multi-line paste (`AAA\n\nBBB`) preserved caret position (`selectionStart === selectionEnd === 13`, `hasNewline: false`).
+  - Keyboard `Tab` focus on `AutoResizeTextarea` matched `:focus-visible` with `outline: 2px solid rgb(138, 194, 174)`.
+- **Scrolled Settings BYO AI dark mode (`1440×900` & `390×844`)**: Visually inspected Base URL (with live `Must use HTTPS` validation warning), Model name, and API key inputs — crisp dark contrast, zero overflow. (Earlier light-mode CDP check also verified `spaciousGap: 24px`, `compactGap: 16px`, mid-run timer switch `24:59 → 01:59`, `mobileFocusSvgPathCount: 0` at `02:00`, and mobile Undo toast restore.)
+
+## 3. Automated Test Coverage Breakdown (`75/75`)
 
 1. **`src/test/db.test.ts` (4 tests)**:
    - Real IndexedDB (`fake-indexeddb`) task persistence and reload.
    - JSON export strips `aiApiKey` for safe sharing; import restores full validated state.
    - Importing a sanitized backup with blank `aiApiKey` preserves an existing local API key.
    - Malformed backup JSON rejected cleanly by Zod schema validation.
-2. **`src/test/coreEngines.test.ts` (25 tests)**:
+2. **`src/test/coreEngines.test.ts` (26 tests)**:
    - `splitBrainDump` / `splitBrainDumpDetailed` (15 chaotic lines, chained checkboxes `- [ ]`, empty input, semicolons, truncation reporting above 60 lines).
    - `organizeThoughtsLocal` (quick wins, actions, ideas, waiting, medical-query diversion).
    - `breakDownTaskLocal` (granularity 1 < 2 < 3, domain recipes, non-collision regression tests for `"Buy bread"`, `"Fix dinner"`, `"Fix the leaky kitchen faucet"`, `"Write email to landlord"`, `"Update latest resume"`, `"Buy a barcode scanner"`, medical deferral across breakdown/simplify/routine drafting).
@@ -52,21 +64,26 @@ Served production `dist/` via `vite preview --host 127.0.0.1 --port 4174 --stric
    - `computeCalibration` (uncalibrated `n<2`, ignores unconfirmed sessions, median ratio by category, overall fallback, outlier clamping `0.6–3.0×`, explicit 1-minute confirmed sessions calibrate cleanly without `NaN`).
    - `safety.ts` (blocks diagnosis, possessive/dosage/determiner/decimal-mg medication claims, dose-adjustment verbs `skip`/`double`/`lower`/`raise`/`halve`/`pause`/`quit`/`taper`/`change`/`switch to`, plus `atomoxetine`, `guanfacine`, `wellbutrin`, `bupropion`, `clonidine`, `melatonin`, `ssris?`, and targeted supplement modifiers/phrasings while avoiding false positives on everyday tasks like `"Skip the meeting"`, `"Switch to the draft tab"`, `"Lower the volume"`, `"Change your password"`, `"Take daily notes"`, `"Read the course supplement"`, `"Submit tax supplement"`, `"Use supplemental notes"`, `"Order dog supplements"`; softens shame words).
    - `dates.ts`, `suggestDailyPlanLocal`, `draftRoutineLocal`, `inferCategory` (boundary-safe, zero substring collisions), `estimateTaskMinutesLocal`.
+   - `isAllowedAIBaseUrl` strict `URL` hostname validation (`https:`, `http://localhost`, `127.0.0.1`, `[::1]`, rejecting deceptive lookalikes).
    - `aiClient.ts` (offline zero-fetch default, 503 graceful fallback, mocked BYO safety sanitization, empty batch, medical-thought isolation & partial remote response backfill, single HTTP 400 retry without `response_format` + non-retry on unrelated 400, prose-wrapped JSON extraction + non-JSON fallback).
-3. **`src/test/proxy.test.mjs` (8 tests)**:
+3. **`src/test/proxy.test.mjs` (9 tests)**:
    - Spawns `server/index.mjs` on loopback against a mocked upstream HTTP server.
-   - Verifies `GET /api/health`, `400` on invalid/empty JSON & unsupported action, `413` on >64 KB payload (clean JSON response, no socket drop), `422` blocking medical queries (including `atomoxetine`, `guanfacine`, `Wellbutrin`, `melatonin`, `SSRI`, `supplements for focus`, `daily supplements`) pre-upstream and filtering medical upstream outputs (including `"Skip your meds and double your Adderall"`), `502` on upstream 429/HTML/non-JSON content and unreachable upstream port, single retry without `response_format` on HTTP 400 rejecting it (with fenced and prose-wrapped JSON parsing) + no retry on unrelated HTTP 400 + stops after 2 calls when retry also returns 400, and `200` on valid response.
-4. **`src/test/focusTimer.test.tsx` (8 tests)**:
-   - Fake-timer verification that a **2-minute starter** block finishing on a 30-minute task defaults `confirmCal = false` (no calibration poisoning).
+   - Verifies `GET /api/health`, `400` on invalid/empty JSON & unsupported action, `413` on >64 KB payload (clean JSON response, no socket drop), `422` blocking medical queries (including `atomoxetine`, `guanfacine`, `Wellbutrin`, `melatonin`, `SSRI`, `supplements for focus`, `daily supplements`) pre-upstream and filtering medical upstream outputs (including `"Skip your meds and double your Adderall"`), `502` on upstream 429/HTML/non-JSON content and unreachable upstream port, single retry without `response_format` on HTTP 400 rejecting it (with fenced and prose-wrapped JSON parsing) + no retry on unrelated HTTP 400 + stops after 2 calls when retry also returns 400, strict `URL`-based `AI_BASE_URL` validation, and `200` on valid response.
+4. **`src/test/focusTimer.test.tsx` (11 tests)**:
+   - Fake-timer verification that a **2-minute starter** block finishing on a 30-minute task skips calibration homework (no calibration poisoning).
    - Fake-timer verification that a **10-minute focus** block triggers the quiet pacing check-in at 5m, completes at 10m, logs a confirmed session (`10m vs 10m`), and updates calibration counts.
-   - `Escape` close + trigger focus restoration on both `GettingStartedModal` and `QuickCaptureModal`.
+   - 1-tap wrap-up calibration (`Took longer`) and collapsed-by-default history panel.
+   - `Escape` close + trigger focus restoration on `QuickCaptureModal`.
    - Cross-tab active Focus timer persistence via `FocusTimerContext` (`Focus` → `Today`, live indicator updates `8:00` → `5:00` → finished state linking straight back to Focus).
    - Custom 1-minute timer finish card accepts `min={1}` cleanly.
    - Active timer resets cleanly on `deleteAllUserData()` and `loadSampleScenarios()`.
    - Deleting the currently bound task mid-session releases dangling `selectedTaskId` / `activeCrumbId` without crashing; restarting directly after completion clears `parkedInSession` and `sessionStartedAt`.
+   - Mid-run task switch resets tick anchor/epoch cleanly, manual switch clears crumb, freeform session skips calibration, and `Keep going (5m)` starts cleanly.
    - Opening `SettingsView` in default `local` mode makes zero `/api/health` requests.
-5. **`src/test/scenarios.test.tsx` (12 tests)**:
-   - Scenarios A–E sample data, zero shame copy, Scenario C Resume Card, Scenario A Tiny breakdown + 2m start, Scenario B 15-thought dump + preview-only organizer, Scenario C distraction parking + breadcrumb, Scenario D Essentials mode, Settings theme/disclaimer/wipe, Today soft-cap overflow visibility (zero silent hiding), Routines inline step editing (add/toggle Core/Optional/persist), **Routines debounced inline step text edits** (zero per-keystroke IndexedDB writes, flush on Enter & close/blur), **Routines unmount flush without blur/Enter + empty-commit revert**, **Tasks ref-backed debounce + flush before checkbox toggle (zero stale-closure overwrite) + unmount flush**, and >5 MB oversized backup import rejection.
+5. **`src/test/scenarios.test.tsx` (25 tests)**:
+   - Scenarios A–E sample data, zero shame copy, Scenario C Resume Card, `Fresh slate today`, `I’m stuck — pick 1` empty starter, Scenario A Tiny breakdown + 1-tap `Start 2 min`, Quick Capture 1-tap `Start 2m now`, Scenario B 15-thought dump + preview-only organizer, Scenario C distraction parking + 1-tap pause/post-hoc note, Scenario D current-anchor expansion + `Low-energy day` toggle + collapsed progress history, Settings theme/disclaimer/wipe, Today soft-cap overflow visibility (zero silent hiding), Routines inline step editing (add/toggle Core/Optional/delete + routine title/anchor cue inline editing + unmount metadata flush + delete/Undo edit cleanup), **Routines & Tasks auto-sizing wrapping `<textarea rows={1}>` step editors** (newline sanitization, mid-string paste caret preservation, Enter-to-commit without inserting `\n`, zero per-keystroke IndexedDB writes, async commit snap-back protection, flush on Enter/blur/checkbox/unmount, empty-commit revert, delete/Undo edit cleanup), >5 MB oversized backup import rejection, Capture stale-thought archiving + `Start 2m` linking + empty preview auto-close, Undo toasts (task delete/done, thought delete, routine delete) with wipe clearing, duplicate-anchor prevention, and `stepsCompleted` decrement, Tasks search reset on add & isolated `Simplify text` & collapse edit cleanup, Today `Switch anchor` + >2 saved spots reveal, compact spacing density + `pebble-theme-hint` cleanup on wipe, Routines Collapse-while-editing/auto-expand drafted/empty toggle hide, and **Settings debounced BYO AI writes** (`aiBaseUrl`, `aiModel`, `aiApiKey` — live validation warning, batched flush on blur/debounce/unmount, discard pending draft on wipe, preserve unsaved draft on failed JSON import).
+
+See [`docs/09-improvements-changelog.md`](09-improvements-changelog.md) for the full changelog of the review and final polish rounds.
 
 ## 4. Bugs Caught & Fixed (Initial Build + Independent Review + Follow-up Pass)
 

@@ -366,4 +366,46 @@ describe('server/index.mjs AI proxy integration', () => {
     expect(json.model).toBe('mock-model');
     expect(json.result.steps[0].text).toBe('Open blank file');
   });
+
+  it('rejects localhost substring bypass AI_BASE_URL values', async () => {
+    const probe = http.createServer();
+    await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
+    const pAddr = probe.address();
+    const pPort = typeof pAddr === 'object' && pAddr ? pAddr.port : 8793;
+    await new Promise((resolve) => probe.close(() => resolve()));
+
+    const bypassProxy = spawn(process.execPath, ['server/index.mjs'], {
+      env: {
+        ...process.env,
+        HOST: '127.0.0.1',
+        PORT: String(pPort),
+        AI_BASE_URL: 'http://localhost.attacker.com/v1',
+        AI_API_KEY: 'test-key',
+      },
+      stdio: 'pipe',
+    });
+    try {
+      await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('bypassProxy failed to start')), 5000);
+        const poll = async () => {
+          try {
+            const r = await fetch(`http://127.0.0.1:${pPort}/api/health`);
+            if (r.ok) { clearTimeout(timeout); resolve(); return; }
+          } catch { /* retry */ }
+          setTimeout(poll, 50);
+        };
+        void poll();
+      });
+      const health = await (await fetch(`http://127.0.0.1:${pPort}/api/health`)).json();
+      expect(health.aiConfigured).toBe(false);
+      const res = await fetch(`http://127.0.0.1:${pPort}/api/ai/assist`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'breakdown', payload: { title: 'Clean desk' } }),
+      });
+      expect(res.status).toBe(500);
+    } finally {
+      bypassProxy.kill();
+    }
+  });
 });

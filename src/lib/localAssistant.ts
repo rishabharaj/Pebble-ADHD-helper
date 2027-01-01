@@ -244,7 +244,7 @@ const DOMAIN_RECIPES: Array<{ match: RegExp; steps: DomainSteps }> = [
     },
   },
   {
-    match: /\b(email|reply|message|call|text|schedule|appointment|dentist|doctor|dm)\b/i,
+    match: /^(?!.*\b(?:clean|cleaning|tidy|declutter|sort|organize|clear\s+out)\b.*\b(?:inbox|emails?)\b).*\b(email|reply|message|call|text|schedule|appointment|dentist|doctor|dm)\b/i,
     steps: {
       gentle: [
         ['Open the message/app and check what is needed', 2],
@@ -327,7 +327,7 @@ const DOMAIN_RECIPES: Array<{ match: RegExp; steps: DomainSteps }> = [
     },
   },
   {
-    match: /\b(clean|cleaning|kitchen|room|bedroom|bathroom|desk|house|apartment|tidy|vacuum|dishes|laundry|spill|wipe)\b/i,
+    match: /^(?!.*\b(?:inbox|emails?|files?|desktop|downloads?|tabs?|browser|photos?|folder|folders|code)\b).*\b(clean|cleaning|kitchen|room|bedroom|bathroom|desk|house|apartment|tidy|vacuum|dishes|laundry|spill|wipe)\b/i,
     steps: {
       gentle: [
         ['Clear visible trash into one bag', 5],

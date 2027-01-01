@@ -14,7 +14,7 @@ import {
   simplifyInstructionsLocal,
 } from './localAssistant';
 import { isMedicalQuery, sanitizeAssistantText } from './safety';
-import { clamp, uid } from './utils';
+import { clamp, isAllowedAIBaseUrl, uid } from './utils';
 
 const AI_TIMEOUT_MS = 15000;
 
@@ -119,8 +119,8 @@ async function callRemoteAI(
     }
 
     // BYO OpenAI-compatible client endpoint (explicitly opted into by the user).
-    const base = settings.aiBaseUrl.replace(/\/+$/, '');
-    if (!base.startsWith('https://') && !base.startsWith('http://localhost') && !base.startsWith('http://127.0.0.1')) {
+    const base = settings.aiBaseUrl.trim().replace(/\/+$/, '');
+    if (!isAllowedAIBaseUrl(base)) {
       throw new Error('AI endpoint URL must use HTTPS (or localhost for local models).');
     }
     if (!settings.aiApiKey.trim()) {

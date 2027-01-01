@@ -9,8 +9,9 @@ interface VisualTimerArcProps {
 }
 
 /**
- * Spatial disappearing-arc visual timer (inspired by Time Timer hardware).
- * Makes remaining time perceptually obvious without requiring mental clock subtraction.
+ * Tactile disappearing-arc visual timer (inspired by Time Timer hardware
+ * and Braun desk dials). Uses 60 radial ticks (pure <line> elements) and a
+ * full <circle> when remaining == 100% so there is zero 12 o'clock seam.
  */
 export const VisualTimerArc: React.FC<VisualTimerArcProps> = ({
   remainingSeconds,
@@ -22,9 +23,9 @@ export const VisualTimerArc: React.FC<VisualTimerArcProps> = ({
   const fraction = Math.max(0, Math.min(1, remainingSeconds / safeTotal));
   const size = 240;
   const center = size / 2;
-  const radius = 92;
+  const bezelRadius = 112;
+  const radius = 84;
 
-  // Build SVG wedge path sweeping clockwise from 12 o'clock based on remaining fraction.
   const angle = fraction * Math.PI * 2;
   const startX = center;
   const startY = center - radius;
@@ -32,55 +33,115 @@ export const VisualTimerArc: React.FC<VisualTimerArcProps> = ({
   const endY = center - radius * Math.cos(angle);
   const largeArc = fraction > 0.5 ? 1 : 0;
 
+  const isFull =
+    fraction >= 0.996 || (showNumbers && Math.ceil(remainingSeconds) >= safeTotal);
+  const isLow = fraction <= 0.15;
   const wedgePath =
-    fraction >= 0.999
-      ? `M ${center} ${center - radius} A ${radius} ${radius} 0 1 1 ${center - 0.01} ${center - radius} Z`
-      : fraction <= 0.001
-        ? ''
-        : `M ${center} ${center} L ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY} Z`;
+    isFull || fraction <= 0.001
+      ? ''
+      : `M ${center} ${center} L ${startX} ${startY} A ${radius} ${radius} 0 ${largeArc} 1 ${endX} ${endY} Z`;
 
-  // Subtle 12 tick marks around rim for spatial anchoring.
-  const ticks = Array.from({ length: 12 }, (_, i) => {
-    const rad = (i / 12) * Math.PI * 2;
-    const inner = i % 3 === 0 ? radius + 6 : radius + 10;
-    const outer = radius + 16;
+  // 60 radial ticks (4 cardinal, 8 hour, 48 quiet minute ticks) — zero <path> elements.
+  const ticks = Array.from({ length: 60 }, (_, i) => {
+    const rad = (i / 60) * Math.PI * 2;
+    const isQuarter = i % 15 === 0;
+    const isHour = i % 5 === 0;
+    const inner = isQuarter ? radius + 7 : isHour ? radius + 9 : radius + 11;
+    const outer = isQuarter ? radius + 16 : isHour ? radius + 15 : radius + 14;
     return {
       x1: center + inner * Math.sin(rad),
       y1: center - inner * Math.cos(rad),
       x2: center + outer * Math.sin(rad),
       y2: center - outer * Math.cos(rad),
-      major: i % 3 === 0,
+      isQuarter,
+      isHour,
     };
   });
 
   const percentLeft = Math.round(fraction * 100);
+  const gradId = `pebble-arc-${React.useId().replace(/:/g, '')}`;
 
   return (
-    <div className="flex flex-col items-center gap-3">
-      <div className="relative" style={{ width: size, height: size }}>
+    <div className="flex flex-col items-center">
+      <div
+        className="relative aspect-square flex items-center justify-center rounded-full"
+        style={{
+          width: 'clamp(184px, 30vh, 232px)',
+          backgroundColor: 'var(--bg-subtle)',
+          border: '1px solid var(--border)',
+          boxShadow: 'var(--shadow-sm)',
+        }}
+      >
         <svg
-          width={size}
-          height={size}
+          className="w-full h-full"
           viewBox={`0 0 ${size} ${size}`}
           role="img"
           aria-label={label ?? `Visual timer: ${percentLeft} percent remaining`}
         >
-          {/* Base disk */}
-          <circle cx={center} cy={center} r={radius} fill="var(--bg-subtle)" stroke="var(--border-strong)" strokeWidth="2" />
+          <defs>
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop
+                offset="0%"
+                stopColor={isLow ? 'var(--warm)' : 'var(--accent)'}
+                stopOpacity="0.94"
+              />
+              <stop
+                offset="100%"
+                stopColor={isLow ? 'var(--warm)' : 'var(--accent-hover)'}
+                stopOpacity="0.78"
+              />
+            </linearGradient>
+          </defs>
 
-          {/* Disappearing remaining-time wedge */}
-          {wedgePath ? (
-            <path d={wedgePath} fill={fraction <= 0.15 ? 'var(--warm)' : 'var(--accent)'} fillOpacity="0.82" />
+          {/* Outer dial ring */}
+          <circle
+            cx={center}
+            cy={center}
+            r={bezelRadius}
+            fill="var(--dial-face)"
+            stroke="var(--border)"
+            strokeWidth="1"
+          />
+
+          {/* Base recessed disk */}
+          <circle
+            cx={center}
+            cy={center}
+            r={radius}
+            fill="var(--bg-inset)"
+            stroke="var(--border)"
+            strokeWidth="1"
+          />
+
+          {/* Disappearing remaining-time wedge (solid circle when full to prevent 12 o'clock seam) */}
+          {isFull ? (
+            <circle cx={center} cy={center} r={radius} fill={`url(#${gradId})`} />
+          ) : wedgePath ? (
+            <path d={wedgePath} fill={`url(#${gradId})`} />
           ) : null}
 
-          {/* Inner calm hole for readability when numbers shown */}
+          {/* Inner hub disk (opaque so remaining digits stay razor sharp) */}
           {showNumbers ? (
-            <circle cx={center} cy={center} r={48} fill="var(--surface)" stroke="var(--border)" strokeWidth="1" />
+            <circle
+              cx={center}
+              cy={center}
+              r={50}
+              fill="var(--dial-hub)"
+              stroke="var(--border)"
+              strokeWidth="1"
+            />
           ) : (
-            <circle cx={center} cy={center} r={8} fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.5" />
+            <circle
+              cx={center}
+              cy={center}
+              r={8}
+              fill="var(--dial-hub)"
+              stroke="var(--border-strong)"
+              strokeWidth="1.5"
+            />
           )}
 
-          {/* Spatial rim ticks */}
+          {/* 60 spatial rim ticks */}
           {ticks.map((t, i) => (
             <line
               key={i}
@@ -88,8 +149,9 @@ export const VisualTimerArc: React.FC<VisualTimerArcProps> = ({
               y1={t.y1}
               x2={t.x2}
               y2={t.y2}
-              stroke="var(--text-muted)"
-              strokeWidth={t.major ? 2.5 : 1.2}
+              stroke={t.isQuarter ? 'var(--text)' : t.isHour ? 'var(--text-muted)' : 'var(--border-strong)'}
+              strokeWidth={t.isQuarter ? 2 : t.isHour ? 1.5 : 1}
+              strokeOpacity={t.isQuarter ? 0.72 : t.isHour ? 0.65 : 0.7}
               strokeLinecap="round"
             />
           ))}
@@ -97,10 +159,17 @@ export const VisualTimerArc: React.FC<VisualTimerArcProps> = ({
 
         {showNumbers ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-            <span className="text-2xl font-semibold tabular-nums" aria-live="off">
+            <span
+              className="type-display tabular-nums leading-none"
+              style={{
+                fontSize: 'clamp(1.375rem, 3.6vh, 1.875rem)',
+                color: isLow ? 'var(--warm)' : 'var(--text)',
+              }}
+              aria-live="off"
+            >
               {formatTimer(remainingSeconds)}
             </span>
-            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <span className="type-meta mt-1" style={{ color: 'var(--text-muted)' }}>
               remaining
             </span>
           </div>

@@ -14,6 +14,7 @@ import { computeCalibration, getCategoryCalibrationStats } from '../lib/calibrat
 import { daysBetween, getLastNDays, toLocalDateKey } from '../lib/dates';
 import { containsMedicalAdvice, isMedicalQuery, sanitizeAssistantText } from '../lib/safety';
 import { assistBreakDown, assistOrganizeThoughts } from '../lib/aiClient';
+import { isAllowedAIBaseUrl } from '../lib/utils';
 import { DEFAULT_SETTINGS, type FocusSession, type Task, type Thought } from '../types';
 
 afterEach(() => {
@@ -129,6 +130,9 @@ describe('breakDownTaskLocal (Scenario A & granularity)', () => {
 
     const barcode = breakDownTaskLocal('Buy a barcode scanner', 2);
     expect(barcode.some((s) => /editor|commit|log line/i.test(s.text))).toBe(false);
+
+    const inbox = breakDownTaskLocal('Clean out email inbox', 2);
+    expect(inbox.some((s) => /reply|recipient|dishes|cups/i.test(s.text))).toBe(false);
   });
 
   it('defers medical-adjacent tasks, instructions, and routine drafts safely', () => {
@@ -508,5 +512,17 @@ describe('aiClient transparency & fallback', () => {
     );
     const bad = await assistBreakDown('Tidy desk', 1, settings);
     expect(bad.source).toBe('local');
+  });
+
+  it('validates AI base URLs strictly without localhost substring bypasses', () => {
+    expect(isAllowedAIBaseUrl('https://api.openai.com/v1')).toBe(true);
+    expect(isAllowedAIBaseUrl('http://localhost:11434/v1')).toBe(true);
+    expect(isAllowedAIBaseUrl('http://127.0.0.1:8080/v1')).toBe(true);
+    expect(isAllowedAIBaseUrl('http://[::1]:11434/v1')).toBe(true);
+    expect(isAllowedAIBaseUrl('http://localhost.attacker.com/v1')).toBe(false);
+    expect(isAllowedAIBaseUrl('http://127.0.0.1.evil.com/v1')).toBe(false);
+    expect(isAllowedAIBaseUrl('http://insecure.example.com/v1')).toBe(false);
+    expect(isAllowedAIBaseUrl('javascript:alert(1)')).toBe(false);
+    expect(isAllowedAIBaseUrl('')).toBe(false);
   });
 });
