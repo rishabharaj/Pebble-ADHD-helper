@@ -23,7 +23,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['server/**/*.mjs', 'src/test/**/*.mjs'],
+    files: ['server/**/*.mjs', 'src/test/**/*.mjs', 'api/**/*.js'],
     languageOptions: {
       ecmaVersion: 2022,
       globals: globals.node,
